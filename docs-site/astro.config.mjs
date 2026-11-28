@@ -35,6 +35,10 @@ export default defineConfig({
           label: '参与社区',
           items: ['guides/collaboration', 'guides/faq'],
         },
+        {
+          label: '升级与兼容',
+          items: ['guides/compatibility'],
+        },
       ],
     }),
   ],
