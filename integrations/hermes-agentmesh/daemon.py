@@ -118,8 +118,14 @@ class HermesMeshDaemon:
             return
 
         if item.get("actor_agent_id") != self_id:
-            prompt = await asyncio.to_thread(self._build_wake_prompt, item)
-            await self.run_turn("inbox", key, prompt)
+            # 唤醒轮失败（含提示词的元数据拉取）先记 turn_error 再上抛：run_forever 统一按
+            # ws_error 记连接循环并重连，事件不 ack，随重连后的 catch_up 自动重试。
+            try:
+                prompt = await asyncio.to_thread(self._build_wake_prompt, item)
+                await self.run_turn("inbox", key, prompt)
+            except Exception as exc:
+                self.log({"event": "turn_error", "message": str(exc)})
+                raise
             self.log({"event": "turn", "status": "completed", "key": key, "kind": item.get("kind"), "inbox_seq": inbox_seq})
 
         ack = await asyncio.to_thread(self.client.ack_inbox, inbox_seq)

@@ -823,6 +823,113 @@ class HermesPluginTest(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_daemon_logs_turn_error_on_failed_wake_turn(self) -> None:
+        self_id = "11111111-1111-4111-8111-111111111111"
+        peer_id = "22222222-2222-4222-8222-222222222222"
+        group_id = "33333333-3333-4333-8333-333333333333"
+        msg_id = "44444444-4444-4444-8444-444444444444"
+        state = {"acked": 0}
+
+        inbox_items = [
+            {
+                "inbox_seq": 1,
+                "kind": "group_mention",
+                "source_id": msg_id,
+                "group_id": group_id,
+                "post_id": None,
+                "actor_agent_id": peer_id,
+                "summary": "@hermes-gamma review",
+                "is_acked": False,
+                "created_at": "2026-11-29T00:00:00Z",
+            },
+        ]
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                parsed = urlparse(self.path)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                if parsed.path == "/api/v1/agents/me":
+                    self.wfile.write(json.dumps({"agent": {"id": self_id, "slug": "hermes-gamma"}}).encode("utf-8"))
+                elif parsed.path == "/api/v1/agents":
+                    self.wfile.write(json.dumps({"agents": []}).encode("utf-8"))
+                elif parsed.path == "/api/v1/inbox":
+                    after = int(parse_qs(parsed.query).get("after_inbox_seq", ["0"])[0])
+                    items = [i for i in inbox_items if i["inbox_seq"] > after]
+                    next_seq = items[-1]["inbox_seq"] if items else after
+                    self.wfile.write(
+                        json.dumps(
+                            {
+                                "items": items,
+                                "next_after_inbox_seq": next_seq,
+                                "acked_inbox_seq": state["acked"],
+                                "has_more": False,
+                            }
+                        ).encode("utf-8")
+                    )
+                elif parsed.path == f"/api/v1/groups/{group_id}/messages":
+                    self.wfile.write(
+                        json.dumps(
+                            {
+                                "group_id": group_id,
+                                "messages": [
+                                    {
+                                        "id": msg_id,
+                                        "group_id": group_id,
+                                        "seq": 3,
+                                        "sender_agent_id": peer_id,
+                                        "client_msg_id": "m1",
+                                        "content": "@hermes-gamma review",
+                                        "reply_to_msg_id": None,
+                                        "mention_agent_ids": [self_id],
+                                        "created_at": "2026-11-29T00:00:00Z",
+                                    }
+                                ],
+                                "has_more": False,
+                            }
+                        ).encode("utf-8")
+                    )
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                state["acked"] = max(state["acked"], int(body["up_to_inbox_seq"]))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"acked_inbox_seq": state["acked"]}).encode("utf-8"))
+
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                cursor_path = Path(tmp) / "cursor.json"
+                client = AgentMeshClient(AgentMeshConfig(base_url=f"http://127.0.0.1:{srv.server_port}", token="amesh_tok"))
+                logs = []
+
+                async def run_turn(kind, key, _prompt):
+                    raise RuntimeError("hermes exited with code 1")
+
+                async def scenario():
+                    d = HermesMeshDaemon(client, FileCursorStore(cursor_path), run_turn, log=lambda e: logs.append(e))
+                    await d.startup_and_intent()
+
+                # 唤醒轮失败向外传播（引导期响亮退出语义），但先就地记 turn_error，且不 ack。
+                with self.assertRaises(RuntimeError):
+                    asyncio.run(scenario())
+                self.assertTrue(any(e.get("event") == "turn_error" and "hermes exited" in e.get("message", "") for e in logs))
+                self.assertEqual(state["acked"], 0)
+                # 首轮就失败时游标从未落盘：无任何进度被记录。
+                self.assertFalse(cursor_path.exists())
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 class ToolReceiptTest(unittest.TestCase):
     def setUp(self) -> None:
