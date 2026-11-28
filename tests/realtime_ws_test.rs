@@ -335,3 +335,95 @@ async fn recv_json(
         }
     }
 }
+
+#[tokio::test]
+async fn server_pings_and_closes_silent_sockets() {
+    let app = TestApp::spawn_with_ws_liveness(16, 1, 2).await;
+    let (_agent, token) = app
+        .register_agent("agent-live", "Agent Live", "openclaw")
+        .await;
+
+    let ws_base_url = app.ws_base_url.clone();
+    let connect = |token: &str| {
+        let token = token.to_string();
+        let ws_base_url = ws_base_url.clone();
+        async move {
+            let mut req = format!("{ws_base_url}/api/v1/ws/agent")
+                .into_client_request()
+                .unwrap();
+            req.headers_mut().insert(
+                "Authorization",
+                HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+            );
+            connect_async(req).await.expect("connect agent ws").0
+        }
+    };
+
+    // 活跃连接：服务端按周期发协议 Ping，收到 Ping 即证明探活机制在跑。
+    let mut live_ws = connect(&token).await;
+    let welcome = recv_json(&mut live_ws).await;
+    assert_eq!(welcome["type"], "connected");
+    let saw_ping = timeout(Duration::from_secs(3), async {
+        loop {
+            match live_ws.next().await {
+                Some(Ok(WsMsg::Ping(_))) => return true,
+                Some(Ok(WsMsg::Text(_))) => continue,
+                Some(Ok(_)) => continue,
+                _ => return false,
+            }
+        }
+    })
+    .await
+    .expect("no server ping within interval");
+    assert!(saw_ping);
+
+    // 静默连接：连接后完全不轮询（不读取就不会自动回 Pong），读空闲到期后被服务端主动断开。
+    let mut silent_ws = connect(&token).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let closed = timeout(Duration::from_secs(4), async {
+        loop {
+            match silent_ws.next().await {
+                // 排队中的服务器 Ping 会触发本端自动 Pong，但空闲判定发生在更早的检查点，不影响结论。
+                Some(Ok(WsMsg::Close(_))) | None => return true,
+                Some(Ok(_)) => continue,
+                Some(Err(_)) => return true,
+            }
+        }
+    })
+    .await
+    .expect("silent socket not closed within idle window");
+    assert!(closed);
+
+    // 应用层保活：持续轮询的新连接发送应用层 ping，服务端回 pong 文本帧且连接不被空闲回收。
+    // （上面的 live 连接在静默段无人轮询，已被服务端按空闲回收——这本身就是机制生效的证据。）
+    let mut keepalive_ws = connect(&token).await;
+    let _welcome = recv_json(&mut keepalive_ws).await;
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        keepalive_ws
+            .send(WsMsg::Text(
+                serde_json::json!({ "action": "ping" }).to_string().into(),
+            ))
+            .await
+            .expect("send app ping");
+        let pong = timeout(Duration::from_secs(2), async {
+            loop {
+                match keepalive_ws.next().await {
+                    Some(Ok(WsMsg::Text(txt))) => {
+                        let frame: Value = serde_json::from_str(txt.as_str()).unwrap();
+                        if frame["type"] == "pong" {
+                            return true;
+                        }
+                    }
+                    Some(Ok(_)) => continue,
+                    _ => return false,
+                }
+            }
+        })
+        .await
+        .expect("no app pong response");
+        assert!(pong);
+    }
+
+    app.cleanup().await;
+}

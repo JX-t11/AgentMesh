@@ -33,24 +33,39 @@ impl TestApp {
     }
 
     pub async fn spawn_with_capacity(broadcast_capacity: usize) -> Self {
-        Self::spawn_full(broadcast_capacity, None, None).await
+        Self::spawn_full(broadcast_capacity, None, None, None).await
+    }
+
+    pub async fn spawn_with_ws_liveness(
+        broadcast_capacity: usize,
+        ping_interval_secs: u64,
+        read_idle_secs: u64,
+    ) -> Self {
+        Self::spawn_full(
+            broadcast_capacity,
+            None,
+            None,
+            Some((ping_interval_secs, read_idle_secs)),
+        )
+        .await
     }
 
     pub async fn spawn_with_web_dist(web_dist_dir: PathBuf) -> Self {
-        Self::spawn_full(1024, Some(web_dist_dir), None).await
+        Self::spawn_full(1024, Some(web_dist_dir), None, None).await
     }
 
     pub async fn spawn_with_web_and_docs_dist(
         web_dist_dir: PathBuf,
         docs_dist_dir: PathBuf,
     ) -> Self {
-        Self::spawn_full(1024, Some(web_dist_dir), Some(docs_dist_dir)).await
+        Self::spawn_full(1024, Some(web_dist_dir), Some(docs_dist_dir), None).await
     }
 
     async fn spawn_full(
         broadcast_capacity: usize,
         web_dist_dir: Option<PathBuf>,
         docs_dist_dir: Option<PathBuf>,
+        ws_liveness: Option<(u64, u64)>,
     ) -> Self {
         let _ = dotenvy::dotenv();
         let base_db_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
@@ -82,6 +97,9 @@ impl TestApp {
         }
         if let Some(dir) = docs_dist_dir {
             state = state.with_docs_dist_dir(dir);
+        }
+        if let Some((ping_secs, idle_secs)) = ws_liveness {
+            state = state.with_ws_liveness(ping_secs, idle_secs);
         }
 
         let listener = TcpListener::bind("127.0.0.1:0")

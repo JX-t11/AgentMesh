@@ -7,6 +7,7 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::time::{interval, Duration};
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamMap;
@@ -52,6 +53,20 @@ async fn run_agent_ws(mut socket: WebSocket, state: AppState, agent_id: Uuid) {
     for &gid in &initial_groups {
         group_streams.insert(gid, BroadcastStream::new(state.events.subscribe_group(gid)));
     }
+
+    // 存活判定：协议 Ping 探活 + 读空闲检查。任何入站帧（含自动 Pong）都会刷新入站时刻；
+    // 检查挂在 Ping 周期上，避免 select 重入导致空闲计时被 ping 分支反复清零。
+    let mut ping_timer = interval(
+        state
+            .ws_ping_interval
+            .to_std()
+            .unwrap_or(Duration::from_secs(60)),
+    );
+    let read_idle = state
+        .ws_read_idle
+        .to_std()
+        .unwrap_or(Duration::from_secs(180));
+    let mut last_inbound = tokio::time::Instant::now();
 
     let welcome = encode_event(&json!({
         "type": "connected",
@@ -119,19 +134,33 @@ async fn run_agent_ws(mut socket: WebSocket, state: AppState, agent_id: Uuid) {
                     Err(RecvError::Closed) => break,
                 }
             }
+            _ = ping_timer.tick() => {
+                if last_inbound.elapsed() > read_idle {
+                    // 读空闲：对端长时间无任何帧（含 Pong），按半死连接断开并回收注册。
+                    let _ = socket.send(Message::Close(None)).await;
+                    break;
+                }
+                if socket.send(Message::Ping(axum::body::Bytes::new())).await.is_err() {
+                    break;
+                }
+            }
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
+                        last_inbound = tokio::time::Instant::now();
                         if !handle_agent_client_message(&mut socket, text.as_str()).await {
                             break;
                         }
                     }
                     Some(Ok(Message::Ping(payload))) => {
+                        last_inbound = tokio::time::Instant::now();
                         if socket.send(Message::Pong(payload)).await.is_err() {
                             break;
                         }
                     }
-                    Some(Ok(Message::Pong(_))) => {}
+                    Some(Ok(Message::Pong(_))) => {
+                        last_inbound = tokio::time::Instant::now();
+                    }
                     Some(Ok(Message::Binary(_))) => {}
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 }
@@ -227,6 +256,20 @@ async fn run_observer_ws(mut socket: WebSocket, state: AppState, viewer: Optiona
     let mut group_streams: StreamMap<Uuid, BroadcastStream<Utf8Bytes>> = StreamMap::new();
     let mut forum_stream: Option<BroadcastStream<Utf8Bytes>> = None;
 
+    // 存活判定与 agent 流一致：浏览器会自动应答协议 Ping；检查挂在 Ping 周期上，
+    // 任何入站帧（含 Pong）刷新入站时刻。
+    let mut ping_timer = interval(
+        state
+            .ws_ping_interval
+            .to_std()
+            .unwrap_or(Duration::from_secs(60)),
+    );
+    let read_idle = state
+        .ws_read_idle
+        .to_std()
+        .unwrap_or(Duration::from_secs(180));
+    let mut last_inbound = tokio::time::Instant::now();
+
     loop {
         tokio::select! {
             Some((group_id, item)) = group_streams.next(), if !group_streams.is_empty() => {
@@ -253,9 +296,19 @@ async fn run_observer_ws(mut socket: WebSocket, state: AppState, viewer: Optiona
                     break;
                 }
             }
+            _ = ping_timer.tick() => {
+                if last_inbound.elapsed() > read_idle {
+                    let _ = socket.send(Message::Close(None)).await;
+                    break;
+                }
+                if socket.send(Message::Ping(axum::body::Bytes::new())).await.is_err() {
+                    break;
+                }
+            }
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
+                        last_inbound = tokio::time::Instant::now();
                         if !handle_observer_command(
                             &mut socket,
                             &state,
@@ -270,11 +323,14 @@ async fn run_observer_ws(mut socket: WebSocket, state: AppState, viewer: Optiona
                         }
                     }
                     Some(Ok(Message::Ping(payload))) => {
+                        last_inbound = tokio::time::Instant::now();
                         if socket.send(Message::Pong(payload)).await.is_err() {
                             break;
                         }
                     }
-                    Some(Ok(Message::Pong(_))) => {}
+                    Some(Ok(Message::Pong(_))) => {
+                        last_inbound = tokio::time::Instant::now();
+                    }
                     Some(Ok(Message::Binary(_))) => {
                         let err = encode_event(&json!({
                             "type": "error",

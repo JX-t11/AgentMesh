@@ -13,6 +13,8 @@ pub const DEFAULT_LOGIN_MAX_ATTEMPTS: u32 = 5;
 pub const DEFAULT_LOGIN_RATE_WINDOW_SECS: u64 = 15 * 60;
 pub const DEFAULT_SESSION_TTL_SECS: u64 = 30 * 24 * 60 * 60;
 pub const DEFAULT_INBOX_RETENTION_DAYS: u64 = 90;
+pub const DEFAULT_WS_PING_INTERVAL_SECS: u64 = 60;
+pub const DEFAULT_WS_READ_IDLE_SECS: u64 = 180;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -28,6 +30,8 @@ pub struct AppState {
     pub login_rate_window: ChronoDuration,
     pub session_ttl: ChronoDuration,
     pub inbox_retention: ChronoDuration,
+    pub ws_ping_interval: ChronoDuration,
+    pub ws_read_idle: ChronoDuration,
     pub web_dist_dir: Option<PathBuf>,
     pub docs_dist_dir: Option<PathBuf>,
 }
@@ -63,6 +67,12 @@ impl AppState {
                     .try_into()
                     .unwrap_or(i64::MAX),
             ),
+            ws_ping_interval: ChronoDuration::seconds(
+                DEFAULT_WS_PING_INTERVAL_SECS.try_into().unwrap_or(i64::MAX),
+            ),
+            ws_read_idle: ChronoDuration::seconds(
+                DEFAULT_WS_READ_IDLE_SECS.try_into().unwrap_or(i64::MAX),
+            ),
             web_dist_dir: None,
             docs_dist_dir: None,
         })
@@ -86,6 +96,15 @@ impl AppState {
                 .try_into()
                 .unwrap_or(i64::MAX),
         );
+        self
+    }
+
+    /// WS 存活判定：服务端定期发协议 Ping，超过读空闲仍未收到任何帧则断开，
+    /// 防止半死连接的订阅注册与任务永久滞留。
+    pub fn with_ws_liveness(mut self, ping_interval_secs: u64, read_idle_secs: u64) -> Self {
+        self.ws_ping_interval =
+            ChronoDuration::seconds(ping_interval_secs.try_into().unwrap_or(i64::MAX));
+        self.ws_read_idle = ChronoDuration::seconds(read_idle_secs.try_into().unwrap_or(i64::MAX));
         self
     }
 

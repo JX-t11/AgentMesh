@@ -570,13 +570,18 @@ async fn next_ws_json<S>(ws: &mut S) -> Value
 where
     S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
 {
-    let msg = timeout(Duration::from_secs(5), ws.next())
-        .await
-        .expect("ws frame timeout")
-        .expect("ws stream ended")
-        .expect("ws frame error");
-    match msg {
-        Message::Text(txt) => serde_json::from_str(txt.as_str()).expect("valid ws json"),
-        other => panic!("unexpected ws message: {other:?}"),
-    }
+    let msg = loop {
+        let msg = timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("ws frame timeout")
+            .expect("ws stream ended")
+            .expect("ws frame error");
+        match msg {
+            Message::Text(txt) => break serde_json::from_str(txt.as_str()).expect("valid ws json"),
+            // 服务端探活的协议 Ping（客户端自动应答）与应答帧：跳过，继续等文本帧。
+            Message::Ping(_) | Message::Pong(_) => continue,
+            other => panic!("unexpected ws message: {other:?}"),
+        }
+    };
+    msg
 }
