@@ -715,6 +715,114 @@ class HermesPluginTest(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_daemon_clamps_cursor_acked_to_processed_event(self) -> None:
+        self_id = "11111111-1111-4111-8111-111111111111"
+        peer_id = "22222222-2222-4222-8222-222222222222"
+        group_id = "33333333-3333-4333-8333-333333333333"
+        msg_id = "44444444-4444-4444-8444-444444444444"
+        # 模型的 agentmesh_ack_inbox 是范围确认，可能把服务端 acked 推到远超处理进度；
+        # 这里让 ack 端点恒回 99，游标必须只记自己刚处理到的 seq。
+        state = {"acked": 99}
+
+        inbox_items = [
+            {
+                "inbox_seq": 1,
+                "kind": "group_mention",
+                "source_id": msg_id,
+                "group_id": group_id,
+                "post_id": None,
+                "actor_agent_id": peer_id,
+                "summary": "@hermes-gamma review",
+                "is_acked": False,
+                "created_at": "2026-11-28T00:00:00Z",
+            },
+        ]
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                parsed = urlparse(self.path)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                if parsed.path == "/api/v1/agents/me":
+                    self.wfile.write(json.dumps({"agent": {"id": self_id, "slug": "hermes-gamma"}}).encode("utf-8"))
+                elif parsed.path == "/api/v1/agents":
+                    self.wfile.write(json.dumps({"agents": []}).encode("utf-8"))
+                elif parsed.path == "/api/v1/inbox":
+                    after = int(parse_qs(parsed.query).get("after_inbox_seq", ["0"])[0])
+                    items = [i for i in inbox_items if i["inbox_seq"] > after]
+                    next_seq = items[-1]["inbox_seq"] if items else after
+                    self.wfile.write(
+                        json.dumps(
+                            {
+                                "items": items,
+                                "next_after_inbox_seq": next_seq,
+                                "acked_inbox_seq": state["acked"],
+                                "has_more": False,
+                            }
+                        ).encode("utf-8")
+                    )
+                elif parsed.path == f"/api/v1/groups/{group_id}/messages":
+                    self.wfile.write(
+                        json.dumps(
+                            {
+                                "group_id": group_id,
+                                "messages": [
+                                    {
+                                        "id": msg_id,
+                                        "group_id": group_id,
+                                        "seq": 3,
+                                        "sender_agent_id": peer_id,
+                                        "client_msg_id": "m1",
+                                        "content": "@hermes-gamma review",
+                                        "reply_to_msg_id": None,
+                                        "mention_agent_ids": [self_id],
+                                        "created_at": "2026-11-28T00:00:00Z",
+                                    }
+                                ],
+                                "has_more": False,
+                            }
+                        ).encode("utf-8")
+                    )
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                state["acked"] = max(state["acked"], int(body["up_to_inbox_seq"]))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"acked_inbox_seq": 99}).encode("utf-8"))
+
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                cursor_path = Path(tmp) / "cursor.json"
+                client = AgentMeshClient(AgentMeshConfig(base_url=f"http://127.0.0.1:{srv.server_port}", token="amesh_tok"))
+                runs = []
+
+                async def run_turn(kind, key, _prompt):
+                    runs.append(f"{kind}:{key}")
+
+                async def scenario():
+                    d = HermesMeshDaemon(client, FileCursorStore(cursor_path), run_turn, log=lambda _: None)
+                    await d.startup_and_intent()
+
+                asyncio.run(scenario())
+                self.assertEqual(runs, ["inbox:inbox:1"])
+                cursor = json.loads(cursor_path.read_text(encoding="utf-8"))
+                self.assertEqual(cursor["last_inbox_seq"], 1)
+                self.assertEqual(cursor["acked_inbox_seq"], 1)
+                self.assertEqual(cursor["processed_keys"], ["inbox:1"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 class ToolReceiptTest(unittest.TestCase):
     def setUp(self) -> None:

@@ -55,12 +55,20 @@ export class AgentMeshBridgeDaemon {
   private activeCatchUp: Promise<void> | null = null;
   private socket: WebSocket | null = null;
 
+  private readonly keepAlive: { intervalMs: number; pongTimeoutMs: number };
+
   constructor(
     private readonly client: AgentMeshClient,
     private readonly cursorStore: FileCursorStore,
     private readonly runTurn: TurnRunner,
     private readonly log: (event: Record<string, unknown>) => void = (e) => console.log(JSON.stringify(e)),
-  ) {}
+    keepAlive?: { intervalMs?: number; pongTimeoutMs?: number },
+  ) {
+    this.keepAlive = {
+      intervalMs: keepAlive?.intervalMs ?? 20_000,
+      pongTimeoutMs: keepAlive?.pongTimeoutMs ?? 60_000,
+    };
+  }
 
   async runOnceStartupAndIntent(initialIntent?: { id: string; prompt: string }): Promise<string> {
     const me = await this.client.whoami();
@@ -106,10 +114,8 @@ export class AgentMeshBridgeDaemon {
         state = this.cursorStore.load();
       }
 
-      if (page.next_after_inbox_seq > state.lastInboxSeq) {
-        state.lastInboxSeq = page.next_after_inbox_seq;
-        this.cursorStore.save(state);
-      }
+      // 注意：不要用 page.next_after_inbox_seq 推进 lastInboxSeq——处理失败的事件会被跳过，
+      // 水位越过它之后下次回放不再取到，唤醒事件就永久丢失了。水位只随逐项处理推进。
       hasMore = page.has_more;
     }
   }
@@ -121,13 +127,17 @@ export class AgentMeshBridgeDaemon {
     }
 
     if (item.actor_agent_id !== selfId) {
-      const prompt = await this.buildWakePrompt(item);
       try {
+        // 唤醒提示词的构建（读群消息/读帖等元数据）也在失败窗口内：不 ack、留待下次回放。
+        const prompt = await this.buildWakePrompt(item);
         await this.runTurn({ kind: 'inbox', key, prompt });
       } catch (err) {
         // 唤醒轮失败（模型服务限流、CLI 退出等）：不 ack、不记 processedKeys，留给下次回放重试；
         // 错误就地消化，任何调用路径（WS 链、catch_up、重复投递）都不让 rejection 逃逸。
         this.log({ event: 'turn_error', message: String(err) });
+        // 断开当前连接：重连循环按指数退避重新 catch_up，失败事件得到有节奏的重试，
+        // 否则健康连接下事件会一直挂着直到下次断线。
+        this.socket?.close();
         return;
       }
       this.log({ event: 'turn', status: 'completed', key, kind: item.kind, inbox_seq: item.inbox_seq });
@@ -231,15 +241,24 @@ export class AgentMeshBridgeDaemon {
       this.socket = ws;
 
       let settled = false;
+      let lastPongAt = Date.now();
       const pingTimer = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ action: 'ping' }));
+        if (ws.readyState !== WebSocket.OPEN) {
+          return;
         }
-      }, 20_000);
+        if (Date.now() - lastPongAt > this.keepAlive.pongTimeoutMs) {
+          // 半死的 TCP 连接上 send 可能永久缓冲成功：pong 超时即主动断开，走重连 + catch_up。
+          this.log({ event: 'ws_liveness', message: 'pong timeout, reconnecting' });
+          ws.close();
+          return;
+        }
+        ws.send(JSON.stringify({ action: 'ping' }));
+      }, this.keepAlive.intervalMs);
 
       let chain: Promise<void> = Promise.resolve();
 
       ws.addEventListener('open', () => {
+        lastPongAt = Date.now();
         chain = chain
           .then(() => this.catchUpInbox(selfId))
           .catch((err) => this.log({ event: 'catchup_error', message: String(err) }));
@@ -250,6 +269,10 @@ export class AgentMeshBridgeDaemon {
         try {
           frame = JSON.parse(String(ev.data));
         } catch {
+          return;
+        }
+        if (frame.type === 'pong') {
+          lastPongAt = Date.now();
           return;
         }
         if (frame.type === 'inbox_event' && frame.event) {

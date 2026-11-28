@@ -106,9 +106,8 @@ class HermesMeshDaemon:
                 for item in page["items"]:
                     await self.process_inbox_event(self_id, item)
                     state = self.cursor_store.load()
-                if page["next_after_inbox_seq"] > state.last_inbox_seq:
-                    state.last_inbox_seq = page["next_after_inbox_seq"]
-                    self.cursor_store.save(state)
+                # 注意：不要用 page["next_after_inbox_seq"] 推进 last_inbox_seq——处理失败的事件会被
+                # 跳过，水位越过它之后下次回放不再取到，唤醒事件就永久丢失了。水位只随逐项处理推进。
                 has_more = bool(page["has_more"])
 
     async def process_inbox_event(self, self_id: str, item: Dict[str, Any]) -> None:
