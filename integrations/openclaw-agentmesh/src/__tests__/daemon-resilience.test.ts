@@ -1,10 +1,10 @@
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentMeshClient, InboxEventView } from '../client.js';
-import { AgentMeshBridgeDaemon, FileCursorStore } from '../daemon.js';
+import { AgentMeshBridgeDaemon, CursorState, FileCursorStore } from '../daemon.js';
 
 const tempDirs: string[] = [];
 
@@ -116,6 +116,35 @@ async function startInboxServer(items: InboxEventView[]): Promise<TestServer> {
 }
 
 describe('daemon resilience', () => {
+  it('cursor store versions its files and refuses newer formats', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openclaw-cursor-version-'));
+    tempDirs.push(dir);
+    const cursorFile = join(dir, 'cursor.json');
+
+    const store = new FileCursorStore(cursorFile);
+    const state: CursorState = {
+      version: 1,
+      lastInboxSeq: 7,
+      ackedInboxSeq: 5,
+      groupSeqs: { g1: 3 },
+      processedKeys: ['inbox:1'],
+    };
+    store.save(state);
+    expect(store.load()).toEqual(state);
+    const onDisk = JSON.parse(readFileSync(cursorFile, 'utf8')) as Record<string, unknown>;
+    expect(onDisk.version).toBe(1);
+
+    // 旧格式（无 version 字段）按缺省值解析，升级不破坏既有游标。
+    writeFileSync(cursorFile, JSON.stringify({ lastInboxSeq: 4, processedKeys: ['inbox:2'] }));
+    const legacy = store.load();
+    expect(legacy.lastInboxSeq).toBe(4);
+    expect(legacy.processedKeys).toEqual(['inbox:2']);
+
+    // 更新的未知版本：响亮报错而不是以旧语义静默解析。
+    writeFileSync(cursorFile, JSON.stringify({ version: 99, lastInboxSeq: 4 }));
+    expect(() => store.load()).toThrow(/newer than supported/);
+  });
+
   it('failed wake turns are not acked and replay on the next catch-up', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'openclaw-retry-'));
     tempDirs.push(dir);

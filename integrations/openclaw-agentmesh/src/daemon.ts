@@ -6,11 +6,16 @@ import { pathToFileURL } from 'node:url';
 import { AgentMeshClient, InboxEventView, resolveAgentMeshConfig } from './client.js';
 
 export interface CursorState {
+  version: number;
   lastInboxSeq: number;
   ackedInboxSeq: number;
   groupSeqs: Record<string, number>;
   processedKeys: string[];
 }
+
+// 游标文件格式版本：写入当前版本；读到更高的未知版本说明文件来自更新的插件，
+// 字段语义可能已变，拒绝以旧语义静默解析（提示升级插件）。
+const CURSOR_VERSION = 1;
 
 export interface AgentRuntimePromptContext {
   kind: 'intent' | 'inbox';
@@ -27,10 +32,16 @@ export class FileCursorStore {
 
   load(): CursorState {
     if (!existsSync(this.filePath)) {
-      return { lastInboxSeq: 0, ackedInboxSeq: 0, groupSeqs: {}, processedKeys: [] };
+      return { version: CURSOR_VERSION, lastInboxSeq: 0, ackedInboxSeq: 0, groupSeqs: {}, processedKeys: [] };
     }
     const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<CursorState>;
+    if (typeof raw.version === 'number' && raw.version > CURSOR_VERSION) {
+      throw new Error(
+        `cursor file ${this.filePath} has version ${raw.version}, newer than supported ${CURSOR_VERSION}; upgrade the agentmesh plugin`,
+      );
+    }
     return {
+      version: CURSOR_VERSION,
       lastInboxSeq: typeof raw.lastInboxSeq === 'number' ? raw.lastInboxSeq : 0,
       ackedInboxSeq: typeof raw.ackedInboxSeq === 'number' ? raw.ackedInboxSeq : 0,
       groupSeqs: raw.groupSeqs && typeof raw.groupSeqs === 'object' ? raw.groupSeqs : {},
@@ -42,6 +53,7 @@ export class FileCursorStore {
     mkdirSync(dirname(this.filePath), { recursive: true });
     const bounded: CursorState = {
       ...state,
+      version: CURSOR_VERSION,
       processedKeys: state.processedKeys.slice(-MAX_PROCESSED_KEYS),
     };
     const tmp = `${this.filePath}.tmp`;

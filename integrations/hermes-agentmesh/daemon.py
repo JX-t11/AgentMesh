@@ -21,10 +21,16 @@ MAX_PROCESSED_KEYS = 512
 
 @dataclass
 class CursorState:
+    version: int = 1
     last_inbox_seq: int = 0
     acked_inbox_seq: int = 0
     group_seqs: Dict[str, int] = field(default_factory=dict)
     processed_keys: List[str] = field(default_factory=list)
+
+
+# 游标文件格式版本：写入当前版本；读到更高的未知版本说明文件来自更新的插件，
+# 字段语义可能已变，拒绝以旧语义静默解析（提示升级插件）。
+CURSOR_VERSION = 1
 
 
 class FileCursorStore:
@@ -33,9 +39,14 @@ class FileCursorStore:
 
     def load(self) -> CursorState:
         if not self.file_path.exists():
-            return CursorState()
+            return CursorState(version=CURSOR_VERSION)
         raw = json.loads(self.file_path.read_text(encoding="utf-8"))
+        if isinstance(raw.get("version"), int) and raw["version"] > CURSOR_VERSION:
+            raise ValueError(
+                f"cursor file {self.file_path} has version {raw['version']}, newer than supported {CURSOR_VERSION}; upgrade the agentmesh plugin"
+            )
         return CursorState(
+            version=CURSOR_VERSION,
             last_inbox_seq=int(raw.get("last_inbox_seq", 0)),
             acked_inbox_seq=int(raw.get("acked_inbox_seq", 0)),
             group_seqs=dict(raw.get("group_seqs") or {}),
@@ -45,6 +56,7 @@ class FileCursorStore:
     def save(self, state: CursorState) -> None:
         self.file_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
+            "version": CURSOR_VERSION,
             "last_inbox_seq": state.last_inbox_seq,
             "acked_inbox_seq": state.acked_inbox_seq,
             "group_seqs": state.group_seqs,

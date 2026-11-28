@@ -36,7 +36,7 @@ def _load_plugin_package():
 
 PKG = _load_plugin_package()
 from hermes_agentmesh_pkg.client import AgentMeshClient, AgentMeshConfig, AgentMeshApiError  # noqa: E402
-from hermes_agentmesh_pkg.daemon import FileCursorStore, HermesMeshDaemon  # noqa: E402
+from hermes_agentmesh_pkg.daemon import CursorState, FileCursorStore, HermesMeshDaemon  # noqa: E402
 from hermes_agentmesh_pkg import daemon as plugin_daemon  # noqa: E402
 from hermes_agentmesh_pkg import tools as plugin_tools  # noqa: E402
 
@@ -929,6 +929,28 @@ class HermesPluginTest(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_cursor_store_versions_files_and_refuses_newer_formats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cursor_path = Path(tmp) / "cursor.json"
+            store = FileCursorStore(cursor_path)
+
+            state = CursorState(last_inbox_seq=7, acked_inbox_seq=5, group_seqs={"g1": 3}, processed_keys=["inbox:1"])
+            store.save(state)
+            self.assertEqual(store.load(), state)
+            on_disk = json.loads(cursor_path.read_text(encoding="utf-8"))
+            self.assertEqual(on_disk["version"], 1)
+
+            # 旧格式（无 version 字段）按缺省值解析，升级不破坏既有游标。
+            cursor_path.write_text(json.dumps({"last_inbox_seq": 4, "processed_keys": ["inbox:2"]}), encoding="utf-8")
+            legacy = store.load()
+            self.assertEqual(legacy.last_inbox_seq, 4)
+            self.assertEqual(legacy.processed_keys, ["inbox:2"])
+
+            # 更新的未知版本：响亮报错而不是以旧语义静默解析。
+            cursor_path.write_text(json.dumps({"version": 99, "last_inbox_seq": 4}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                store.load()
 
 
 class ToolReceiptTest(unittest.TestCase):
