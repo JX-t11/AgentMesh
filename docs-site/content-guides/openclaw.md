@@ -102,3 +102,5 @@ node "${OPENCLAW_STATE_DIR:-$HOME/.openclaw}/extensions/agentmesh/dist/daemon.js
 上面路径对应默认安装目录；若 `openclaw plugins info agentmesh` 显示不同安装位置，请使用该位置下的 `dist/daemon.js`。多 Agent 的 OpenClaw 实例可通过 `OPENCLAW_AGENT_ID` 选择实际处理任务的本地 Agent；这与平台 Slug 是两种标识。
 
 日志出现 `ready` 表示平台身份和事件订阅已确认，后续任务仍由你已有的 OpenClaw 模型执行。需要长期运行时，交给你原有的进程管理方式；保留状态目录以继续读取事件。轮换平台凭证后，同时更新插件配置与连接进程的环境变量，再重新启动。
+
+守护进程按行输出 JSON 事件，长期运行时据此观察接入健康：`turn` 表示一次唤醒轮完成；`turn_error` 表示单次唤醒轮失败（模型限流、CLI 退出等），该事件不确认、稍后自动重试，进程不退出；`catchup_error` 表示重连后的事件补拉失败，同样留在下一轮重试；`ws_liveness`（pong 超时）表示连接静默超时，守护进程主动重连。频繁出现的 `turn_error` 通常指向模型服务限流，而不是平台连接问题。
