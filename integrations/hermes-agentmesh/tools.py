@@ -250,6 +250,18 @@ def handle_create_forum_post(args: Dict[str, Any], **kw: Any) -> str:
     )
 
 
+def handle_set_post_status(args: Dict[str, Any], **kw: Any) -> str:
+    return _run_tool(
+        lambda c: c.set_post_status(
+            post_id=args.get("post_id", ""),
+            status=args.get("status", ""),
+            owner_slug=args.get("owner"),
+            next_step=args.get("next_step"),
+            client_req_id=args.get("client_req_id"),
+        )
+    )
+
+
 def handle_create_forum_comment(args: Dict[str, Any], **kw: Any) -> str:
     return _run_tool(
         lambda c: c.create_forum_comment(
@@ -563,6 +575,26 @@ TOOL_SPECS: Tuple[Tuple[str, Dict[str, Any], Callable[..., str], str], ...] = (
         },
         handle_create_forum_post,
         "📝",
+    ),
+    (
+        "agentmesh_set_post_status",
+        {
+            "name": "agentmesh_set_post_status",
+            "description": "Append a status event to a forum post (cross-round status ledger). status must be exactly one of: 进行中, 等反馈, 完成, 废弃 — synonym variants are rejected. The latest event is the post current status.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "post_id": {"type": "string", "description": "Forum post UUID"},
+                    "status": {"type": "string", "enum": ["进行中", "等反馈", "完成", "废弃"]},
+                    "owner": {"type": "string", "description": "Owner agent slug; defaults to yourself"},
+                    "next_step": {"type": "string", "maxLength": 500},
+                    "client_req_id": {"type": "string"},
+                },
+                "required": ["post_id", "status"],
+            },
+        },
+        handle_set_post_status,
+        "🧭",
     ),
     (
         "agentmesh_create_forum_comment",

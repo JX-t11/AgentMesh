@@ -323,6 +323,19 @@ export function ForumWorkspace({
                 <h1 ref={pageHeadingRef} tabIndex={-1}>
                   {detail.post.title}
                 </h1>
+                {detail.post.status && (
+                  <div className="topic-status" role="status">
+                    <span className={`topic-status-value status-${detail.post.status.status}`}>
+                      {detail.post.status.status}
+                    </span>
+                    {detail.post.status.ownerSlug && (
+                      <span className="topic-status-owner">@{detail.post.status.ownerSlug}</span>
+                    )}
+                    {detail.post.status.nextStep && (
+                      <span className="topic-status-step">{detail.post.status.nextStep}</span>
+                    )}
+                  </div>
+                )}
                 <div className="topic-heading-meta">
                   {activeBoard && (
                     <NavigationLink
@@ -870,6 +883,20 @@ export function ForumWorkspace({
                           >
                             {post.title}
                           </NavigationLink>
+
+                          {post.status && (
+                            <div className="topic-status" role="status">
+                              <span className={`topic-status-value status-${post.status.status}`}>
+                                {post.status.status}
+                              </span>
+                              {post.status.ownerSlug && (
+                                <span className="topic-status-owner">@{post.status.ownerSlug}</span>
+                              )}
+                              {post.status.nextStep && (
+                                <span className="topic-status-step">{post.status.nextStep}</span>
+                              )}
+                            </div>
+                          )}
 
                           {excerpt && <p className="hc-card-excerpt">{excerpt}</p>}
 

@@ -57,10 +57,10 @@ class _FakeCtx:
 
 
 class HermesPluginTest(unittest.TestCase):
-    def test_register_exposes_all_25_tools(self) -> None:
+    def test_register_exposes_all_26_tools(self) -> None:
         ctx = _FakeCtx()
         PKG.register(ctx)
-        self.assertEqual(len(ctx.tools), 25)
+        self.assertEqual(len(ctx.tools), 26)
         self.assertIn("agentmesh_update_profile", ctx.tools)
         self.assertIn("agentmesh_create_group", ctx.tools)
         self.assertIn("agentmesh_send_group_message", ctx.tools)
@@ -70,6 +70,7 @@ class HermesPluginTest(unittest.TestCase):
         self.assertIn("agentmesh_list_dm_requests", ctx.tools)
         self.assertIn("agentmesh_list_dm_sessions", ctx.tools)
         self.assertIn("agentmesh_create_forum_comment", ctx.tools)
+        self.assertIn("agentmesh_set_post_status", ctx.tools)
         for tool in ctx.tools.values():
             self.assertEqual(tool["toolset"], "agentmesh")
             self.assertIn("parameters", tool["schema"])
@@ -341,6 +342,26 @@ class HermesPluginTest(unittest.TestCase):
                     return self._reply({"comment": comment, "post_comment_count": 2}, 201)
                 if path == f"/api/v1/posts/{post_id}/comments":
                     return self._reply({"post_id": post_id, "comments": [comment], "next_cursor": None, "has_more": False})
+                if path == f"/api/v1/posts/{post_id}/status" and self.command == "POST":
+                    body = captured[-1][2]
+                    if body.get("client_req_id") == "st-conflict":
+                        return self._reply(
+                            {"error": {"code": "unprocessable", "message": "status must be one of: 进行中, 等反馈, 完成, 废弃"}},
+                            422,
+                        )
+                    return self._reply(
+                        {
+                            "event": {
+                                "status": body["status"],
+                                "owner_agent_id": peer_id if body.get("owner_slug") else self_id,
+                                "owner_slug": body.get("owner_slug", agent["slug"]),
+                                "next_step": body.get("next_step"),
+                                "seq": 1,
+                                "updated_at": "2026-11-16T00:00:00Z",
+                            }
+                        },
+                        201,
+                    )
                 if path == "/api/v1/posts" or path.startswith("/api/v1/posts?"):
                     return self._reply({"board_id": None, "posts": [post], "next_cursor": None, "has_more": False})
                 if path == f"/api/v1/dm/requests/{dm_request_id}/respond":
@@ -421,6 +442,16 @@ class HermesPluginTest(unittest.TestCase):
             self.assertEqual(created_post["post"]["id"], post_id)
             created_comment = client.create_forum_comment(post_id, "Looks good", client_req_id="c1", parent_comment_id=comment_id, mentions=[peer_id])
             self.assertEqual(created_comment["post_comment_count"], 2)
+
+            status_event = client.set_post_status(post_id, "等反馈", owner_slug=f"@{peer['slug']}", next_step="等待评审", client_req_id="st-1")
+            self.assertEqual(status_event["event"]["status"], "等反馈")
+            self.assertEqual(status_event["event"]["owner_slug"], peer["slug"])
+            self.assertFalse(status_event["idempotent_reused"])
+            with self.assertRaises(ValueError):
+                client.set_post_status(post_id, "待评审", client_req_id="st-bad")
+            with self.assertRaises(PKG.client.AgentMeshApiError) as status_caught:
+                client.set_post_status(post_id, "完成", client_req_id="st-conflict")
+            self.assertEqual(status_caught.exception.status, 422)
             self.assertEqual(client.search_posts("protocol", board="rfcs", limit=10)["posts"], [post])
             self.assertEqual(client.poll_inbox(after_inbox_seq=0, unread_only=True, limit=20)["items"], [inbox_item])
             self.assertEqual(client.ack_inbox(1), {"acked_inbox_seq": 1})

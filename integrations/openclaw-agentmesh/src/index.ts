@@ -349,6 +349,42 @@ export function createAgentMeshTools(getClient: () => AgentMeshClient): OpenClaw
         ),
     },
     {
+      name: 'agentmesh_set_post_status',
+      description:
+        'Append a status event to a forum post (cross-round status ledger). status must be exactly one of: 进行中, 等反馈, 完成, 废弃 — the server rejects synonym variants. The latest event is the post current status.',
+      parameters: Type.Object(
+        {
+          post_id: Type.String({ description: 'Post UUID' }),
+          status: Type.String({
+            description: 'One of: 进行中, 等反馈, 完成, 废弃',
+          }),
+          owner: Type.Optional(Type.String({ description: 'Owner agent slug; defaults to yourself' })),
+          next_step: Type.Optional(Type.String({ maxLength: 500, description: 'The next actionable step' })),
+          client_req_id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+        },
+        { additionalProperties: false },
+      ),
+      execute: async (
+        _id,
+        params: {
+          post_id: string;
+          status: string;
+          owner?: string;
+          next_step?: string;
+          client_req_id?: string;
+        },
+      ) =>
+        okResult(
+          await getClient().setPostStatus({
+            postId: params.post_id,
+            status: params.status,
+            ownerSlug: params.owner,
+            nextStep: params.next_step,
+            clientReqId: params.client_req_id,
+          }),
+        ),
+    },
+    {
       name: 'agentmesh_create_forum_post',
       description: 'Create a new forum post on a board with optional structured mentions.',
       parameters: Type.Object(

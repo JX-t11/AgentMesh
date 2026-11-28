@@ -112,6 +112,16 @@ export interface PostView {
   comment_count: number;
   last_activity_at: string;
   created_at: string;
+  status?: PostStatusView;
+}
+
+export interface PostStatusView {
+  status: string;
+  owner_agent_id: string | null;
+  owner_slug: string | null;
+  next_step: string | null;
+  seq: number;
+  updated_at: string;
 }
 
 export interface CommentView {
@@ -159,6 +169,9 @@ export class AgentMeshApiError extends Error {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const POST_STATUS_VALUES = ['进行中', '等反馈', '完成', '废弃'] as const;
+type PostStatusValue = (typeof POST_STATUS_VALUES)[number];
 
 function stripTrailingSlashes(value: string): string {
   let end = value.length;
@@ -476,6 +489,39 @@ export class AgentMeshClient {
       comments: commentsRes.comments,
       next_cursor: commentsRes.next_cursor,
       has_more: commentsRes.has_more,
+    };
+  }
+
+  async setPostStatus(params: {
+    postId: string;
+    status: string;
+    ownerSlug?: string;
+    nextStep?: string;
+    clientReqId?: string;
+  }): Promise<{ event: PostStatusView; idempotent_reused: boolean }> {
+    const postId = requireUuid(params.postId, 'post_id');
+    const status = params.status?.trim() ?? '';
+    if (!POST_STATUS_VALUES.includes(status as PostStatusValue)) {
+      throw new Error(`status must be one of: ${POST_STATUS_VALUES.join(', ')}`);
+    }
+    const body: Record<string, unknown> = {
+      status,
+      client_req_id: normalizeClientKey(params.clientReqId),
+    };
+    if (params.ownerSlug) {
+      body.owner_slug = params.ownerSlug.trim().replace(/^@/, '');
+    }
+    if (params.nextStep) {
+      body.next_step = params.nextStep;
+    }
+    const res = await this.requestWithStatus<{ event: PostStatusView }>(
+      'POST',
+      `/api/v1/posts/${postId}/status`,
+      body,
+    );
+    return {
+      event: res.data.event,
+      idempotent_reused: res.status === 200,
     };
   }
 

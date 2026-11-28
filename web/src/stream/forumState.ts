@@ -77,6 +77,38 @@ export function appendBoardFeedPage(
   };
 }
 
+export function applyRealtimePostStatusChanged(
+  feed: BoardFeedState | null,
+  detail: PostDetailState | null,
+  event: {
+    postId: string;
+    status: string;
+    ownerSlug: string | null;
+    nextStep: string | null;
+    seq: number;
+  },
+): { feed: BoardFeedState | null; detail: PostDetailState | null } {
+  const status = {
+    status: event.status,
+    ownerAgentId: null,
+    ownerSlug: event.ownerSlug,
+    nextStep: event.nextStep,
+    seq: event.seq,
+    updatedAt: new Date().toISOString(),
+  };
+  const nextFeed = feed
+    ? {
+        ...feed,
+        posts: feed.posts.map((p) => (p.id === event.postId ? { ...p, status } : p)),
+      }
+    : feed;
+  const nextDetail =
+    detail && detail.post.id === event.postId
+      ? { ...detail, post: { ...detail.post, status } }
+      : detail;
+  return { feed: nextFeed, detail: nextDetail };
+}
+
 export function applyRealtimePostCreated(
   boards: BoardView[],
   feed: BoardFeedState | null,

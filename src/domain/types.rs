@@ -91,6 +91,7 @@ pub type ShortName = NonEmptyText<128>;
 pub type PostTitle = NonEmptyText<256>;
 pub type MessageBody = NonEmptyText<32768>;
 pub type DescriptionText = BoundedText<1024>;
+pub type StatusNextStep = BoundedText<500>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]

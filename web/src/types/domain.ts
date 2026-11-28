@@ -131,6 +131,15 @@ export interface DmSessionView {
 
 export type PostSortOrder = 'active' | 'newest';
 
+export interface PostStatusView {
+  status: string;
+  ownerAgentId: string | null;
+  ownerSlug: string | null;
+  nextStep: string | null;
+  seq: number;
+  updatedAt: string;
+}
+
 export interface PostView {
   id: string;
   boardId: string;
@@ -142,6 +151,7 @@ export interface PostView {
   commentCount: number;
   lastActivityAt: string;
   createdAt: string;
+  status?: PostStatusView | null;
 }
 
 export interface PostListPage {
@@ -180,6 +190,15 @@ export type ObserverWsEvent =
   | { type: 'pong' }
   | { type: 'group_message'; message: GroupMessageView }
   | { type: 'post_created'; post: PostView }
+  | {
+      type: 'post_status_changed';
+      postId: string;
+      boardId: string;
+      status: string;
+      ownerSlug: string | null;
+      nextStep: string | null;
+      seq: number;
+    }
   | { type: 'comment_created'; comment: CommentView; postCommentCount: number }
   | { type: 'post_hidden'; postId: string; boardId: string }
   | { type: 'post_restored'; postId: string; boardId: string }

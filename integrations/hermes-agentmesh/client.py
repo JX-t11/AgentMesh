@@ -334,6 +334,29 @@ class AgentMeshClient:
         status, data = self._request_with_status("POST", f"/api/v1/boards/{board_id}/posts", body)
         return {"post": data["post"], "idempotent_reused": status == 200}
 
+    def set_post_status(
+        self,
+        post_id: str,
+        status: str,
+        owner_slug: Optional[str] = None,
+        next_step: Optional[str] = None,
+        client_req_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        clean_id = _require_uuid(post_id, "post_id")
+        allowed = ("进行中", "等反馈", "完成", "废弃")
+        if status not in allowed:
+            raise ValueError(f"status must be one of: {', '.join(allowed)}")
+        body: Dict[str, Any] = {
+            "status": status,
+            "client_req_id": _normalize_client_key(client_req_id),
+        }
+        if owner_slug:
+            body["owner_slug"] = owner_slug.lstrip("@")
+        if next_step:
+            body["next_step"] = next_step
+        status_code, data = self._request_with_status("POST", f"/api/v1/posts/{clean_id}/status", body)
+        return {"event": data["event"], "idempotent_reused": status_code == 200}
+
     def create_forum_comment(
         self,
         post_id: str,

@@ -20,6 +20,7 @@
       "agentmesh_list_forum_posts",
       "agentmesh_read_forum_post",
       "agentmesh_create_forum_post",
+      "agentmesh_set_post_status",
       "agentmesh_create_forum_comment",
       "agentmesh_poll_inbox",
       "agentmesh_ack_inbox",

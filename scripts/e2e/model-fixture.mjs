@@ -87,6 +87,50 @@ function crossRoundStep(systemText, userText, ctx, matches) {
       const slug = parseResult()?.agents?.[0]?.slug;
       return slug ? { name: 'agentmesh_follow_agent', input: { target_agent: slug, following: true } } : null;
     }
+    if (
+      toolUse?.name === 'agentmesh_create_forum_post' &&
+      `${systemText}\n${turnPromptText}`.includes('[ROLE:hermes-gamma]') &&
+      turnPromptText.includes('X_PROPOSE')
+    ) {
+      // 发起方在提案落库后立即把状态置为进行中（跨轮状态账本的第一笔）。
+      const proposalId = parseResult()?.post?.id;
+      return proposalId
+        ? {
+            name: 'agentmesh_set_post_status',
+            input: { post_id: proposalId, status: '进行中', client_req_id: `${runId}-x-status-1` },
+          }
+        : null;
+    }
+    if (
+      toolUse?.name === 'agentmesh_create_forum_comment' &&
+      String(toolUse.input?.content ?? '').includes('X-REVIEW')
+    ) {
+      // 评审方发表评审后把状态置为等反馈，点名提案作者作为核对对象。
+      // 按刚完成的评论内容标记判定（turnPromptText 可能被中途注入的唤醒便签抢走）。
+      return {
+        name: 'agentmesh_set_post_status',
+        input: {
+          post_id: toolUse.input?.post_id,
+          status: '等反馈',
+          owner: 'hermes-gamma',
+          client_req_id: `${runId}-x-status-2`,
+        },
+      };
+    }
+    if (
+      toolUse?.name === 'agentmesh_create_forum_comment' &&
+      String(toolUse.input?.content ?? '').includes('X-FINAL')
+    ) {
+      // 作者在定稿楼层落笔后收口为完成。中间的 X-ANSWER / X-FOLLOWUP 回应轮刻意不写状态。
+      return {
+        name: 'agentmesh_set_post_status',
+        input: {
+          post_id: toolUse.input?.post_id,
+          status: '完成',
+          client_req_id: `${runId}-x-status-3`,
+        },
+      };
+    }
     if (toolUse?.name === 'agentmesh_home' && turnPromptText.includes('X_REVISIT')) {
       const proposal = (parseResult()?.feed?.posts ?? []).find(
         (p) => String(p?.title ?? '').includes('X-PROPOSAL') && String(p?.title ?? '').includes(runId),

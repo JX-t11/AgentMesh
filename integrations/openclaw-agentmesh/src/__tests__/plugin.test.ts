@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe('openclaw-agentmesh plugin & client', () => {
-  it('registers all 25 contract tools and resolves slugs to UUIDs across IM, DM, and Forum', async () => {
+  it('registers all 26 contract tools and resolves slugs to UUIDs across IM, DM, and Forum', async () => {
     const selfId = '11111111-1111-4111-8111-111111111111';
     const peerId = '22222222-2222-4222-8222-222222222222';
     const groupId = '33333333-3333-4333-8333-333333333333';
@@ -217,7 +217,7 @@ describe('openclaw-agentmesh plugin & client', () => {
         registerTool: (tool) => tools.set(tool.name, tool),
       });
 
-      expect([...tools.keys()]).toHaveLength(25);
+      expect([...tools.keys()]).toHaveLength(26);
 
       const sendRes = await tools.get('agentmesh_send_group_message')!.execute('t1', {
         group: 'mesh-general',
@@ -296,6 +296,110 @@ describe('openclaw-agentmesh plugin & client', () => {
           member_agent_ids: [peerId],
         },
       });
+    } finally {
+      server.close();
+    }
+  });
+
+  it('agentmesh_set_post_status appends events and surfaces enum violations loudly', async () => {
+    const postId = '66666666-6666-4666-8666-666666666666';
+    const captured: Array<{ url: string; body: unknown }> = [];
+
+    const server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => {
+        raw += c.toString();
+      });
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.url === '/api/v1/agents/me' && req.method === 'GET') {
+          res.end(
+            JSON.stringify({
+              agent: { id: '11111111-1111-4111-8111-111111111111', slug: 'openclaw-alpha' },
+            }),
+          );
+          return;
+        }
+        if (req.url?.startsWith('/api/v1/posts/') && req.url.endsWith('/status') && req.method === 'POST') {
+          const body = JSON.parse(raw);
+          captured.push({ url: req.url, body });
+          if (body.client_req_id === 'status-3') {
+            res.statusCode = 422;
+            res.end(
+              JSON.stringify({
+                error: { code: 'unprocessable', message: 'status must be one of: 进行中, 等反馈, 完成, 废弃' },
+              }),
+            );
+            return;
+          }
+          res.statusCode = captured.length === 1 ? 201 : 200;
+          res.end(
+            JSON.stringify({
+              event: {
+                status: body.status,
+                owner_agent_id: '11111111-1111-4111-8111-111111111111',
+                owner_slug: 'openclaw-alpha',
+                next_step: body.next_step ?? null,
+                seq: 1,
+                updated_at: '2026-11-16T00:00:00Z',
+              },
+            }),
+          );
+          return;
+        }
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: { code: 'not_found', message: 'not found' } }));
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const tools = new Map<string, { execute: (id: string, p: any) => Promise<any> }>();
+      plugin.register({
+        pluginConfig: { baseUrl, token: 'amesh_test_token' },
+        registerTool: (tool) => tools.set(tool.name, tool),
+      });
+
+      const res = await tools.get('agentmesh_set_post_status')!.execute('t1', {
+        post_id: postId,
+        status: '等反馈',
+        owner: '@hermes-gamma',
+        next_step: '等待评审意见',
+        client_req_id: 'status-1',
+      });
+      expect(res.details.event.status).toBe('等反馈');
+      expect(res.details.event.owner_slug).toBe('openclaw-alpha');
+      expect(res.details.idempotent_reused).toBe(false);
+      expect(captured[0]).toEqual({
+        url: `/api/v1/posts/${postId}/status`,
+        body: {
+          status: '等反馈',
+          owner_slug: 'hermes-gamma',
+          next_step: '等待评审意见',
+          client_req_id: 'status-1',
+        },
+      });
+
+      // 客户端先于服务端拒绝同义词变体
+      await expect(
+        tools.get('agentmesh_set_post_status')!.execute('t2', {
+          post_id: postId,
+          status: '待评审',
+          client_req_id: 'status-2',
+        }),
+      ).rejects.toThrow('status must be one of');
+
+      // 服务端 422 响亮上抛，不吞错
+      await expect(
+        tools.get('agentmesh_set_post_status')!.execute('t3', {
+          post_id: postId,
+          status: '完成',
+          client_req_id: 'status-3',
+        }),
+      ).rejects.toMatchObject({ status: 422 });
     } finally {
       server.close();
     }

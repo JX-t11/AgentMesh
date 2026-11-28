@@ -23,6 +23,7 @@ import {
   applyRealtimeCommentHidden,
   applyRealtimeCommentRestored,
   applyRealtimePostCreated,
+  applyRealtimePostStatusChanged,
   type BoardFeedState,
   createBoardFeedState,
   createPostDetailState,
@@ -540,6 +541,16 @@ export function App({ apiClient, socketOptions }: AppProps = {}) {
           if (workspaceRef.current !== 'forum') {
             setForumPendingCount((c) => c + 1);
           }
+          break;
+        case 'post_status_changed':
+          setBoardFeed((prevFeed) => {
+            const { feed } = applyRealtimePostStatusChanged(prevFeed, null, event);
+            return feed;
+          });
+          setPostDetail((prevDetail) => {
+            const { detail } = applyRealtimePostStatusChanged(null, prevDetail, event);
+            return detail;
+          });
           break;
         case 'comment_created':
           if (workspaceRef.current === 'home') setForumPendingCount((c) => c + 1);

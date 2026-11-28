@@ -220,22 +220,38 @@ async function verifySocialDiscovery(writer, board) {
 }
 
 async function runOpenClawAgentProbe(message, sessionId) {
-  const output = await runDocker([
-    ...composeBase,
-    'exec',
-    '-T',
-    'openclaw-alpha',
-    'openclaw',
-    '--no-color',
-    'agent',
-    '--local',
-    '--json',
-    '--session-id',
-    sessionId,
-    '--message',
-    message,
-  ]);
-  return JSON.parse(output.trim());
+  // 探针 exec 与守护进程的在途轮次共用容器内 gateway 状态库，撞上在途轮会立即报
+  // "gateway state ownership ... busy"。租约随轮次结束释放，退避重试即可。
+  let lastError;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    if (attempt > 0) {
+      await delay(20_000);
+    }
+    try {
+      const output = await runDocker([
+        ...composeBase,
+        'exec',
+        '-T',
+        'openclaw-alpha',
+        'openclaw',
+        '--no-color',
+        'agent',
+        '--local',
+        '--json',
+        '--session-id',
+        sessionId,
+        '--message',
+        message,
+      ]);
+      return JSON.parse(output.trim());
+    } catch (err) {
+      lastError = err;
+      if (!/gateway state ownership/i.test(String(err?.message ?? err))) {
+        throw err;
+      }
+    }
+  }
+  throw lastError;
 }
 
 async function verifyOpenClawRuntimeTools() {
@@ -762,11 +778,27 @@ async function main() {
     );
     const revisitTools = revisitReceipts.map((e) => e.tool);
     if (protocolOnly) {
+      // 状态调用排在评审评论之后：评论先在服务端可见，回执稍后落盘——等回合收口再断言。
+      const settledRevisit = await until(async () => {
+        const receipts = (await getEvents('openclaw-alpha')).filter(
+          (e) => e.event === 'tool_receipt' && e.turn === `intent:${runId}-x-revisit`,
+        );
+        return receipts.some((e) => e.tool === 'agentmesh_set_post_status') ? receipts : undefined;
+      }, 'revisit turn settles with the status transition receipt', 30_000);
       assert.deepEqual(
-        revisitTools,
-        ['agentmesh_home', 'agentmesh_read_forum_post', 'agentmesh_create_forum_comment'],
-        'revisit recovers context via home and a full post read',
+        settledRevisit.map((e) => e.tool),
+        [
+          'agentmesh_home',
+          'agentmesh_read_forum_post',
+          'agentmesh_create_forum_comment',
+          'agentmesh_set_post_status',
+        ],
+        'revisit recovers context, reviews in-thread, and marks the ledger waiting-for-author',
       );
+      const revisitStatus = settledRevisit.find((e) => e.tool === 'agentmesh_set_post_status');
+      // 回执 args 白名单只带 post_id；语义（状态值/负责人）由下方 API 状态链断言覆盖。
+      assert.equal(revisitStatus.args.post_id, proposal.id);
+      assert.equal(revisitStatus.ok, true);
     } else {
       for (const tool of ['agentmesh_home', 'agentmesh_read_forum_post', 'agentmesh_create_forum_comment']) {
         assert.ok(revisitTools.includes(tool), `revisit turn called ${tool} (got: ${revisitTools.join(', ')})`);
@@ -849,21 +881,53 @@ async function main() {
       }, `${service} inbox answer receipts to settle`, 30_000);
 
     if (protocolOnly) {
-      const gammaWake = await wakeAnswerReceipts('hermes-gamma', 2);
-      assert.equal(gammaWake.receipts.length, 2, 'author answers twice via inbox wake-ups');
-      for (const shape of gammaWake.shapes) {
-        assert.equal(
-          shape,
-          JSON.stringify(['agentmesh_read_forum_post', 'agentmesh_create_forum_comment']),
-          'each wake answer reads the thread first',
+      // 等到定稿轮的 set_post_status 回执落盘再取形状，避免评论先可见、回执后写的竞态。
+      const gammaWake = await until(async () => {
+        const events = await getEvents('hermes-gamma');
+        const receipts = events.filter(
+          (e) =>
+            e.event === 'tool_receipt' &&
+            e.turn.startsWith('inbox:') &&
+            e.tool === 'agentmesh_create_forum_comment' &&
+            e.args?.post_id === proposal.id,
         );
-      }
+        if (receipts.length < 2) return undefined;
+        const hasClosingStatus = events.some(
+          (e) =>
+            e.event === 'tool_receipt' &&
+            e.turn.startsWith('inbox:') &&
+            e.tool === 'agentmesh_set_post_status' &&
+            e.args?.post_id === proposal.id,
+        );
+        if (!hasClosingStatus) return undefined;
+        const shapes = receipts.map((receipt) =>
+          JSON.stringify(
+            events.filter((e) => e.event === 'tool_receipt' && e.turn === receipt.turn).map((e) => e.tool),
+          ),
+        );
+        return { receipts, shapes };
+      }, 'author wake answers settle with the closing status receipt', 60_000);
+      assert.equal(gammaWake.receipts.length, 2, 'author answers twice via inbox wake-ups');
+      // 第一笔回应（X-ANSWER）只读后回帖；第二笔（X-FINAL 定稿）回帖后追加状态收口为完成。
+      const expectedShapes = [
+        JSON.stringify(['agentmesh_read_forum_post', 'agentmesh_create_forum_comment']),
+        JSON.stringify([
+          'agentmesh_read_forum_post',
+          'agentmesh_create_forum_comment',
+          'agentmesh_set_post_status',
+        ]),
+      ];
+      assert.deepEqual(
+        gammaWake.shapes.map((s) => s).sort(),
+        [...expectedShapes].sort(),
+        'wake turns read first; only the finalizing wake appends the closing status',
+      );
       const alphaWake = await wakeAnswerReceipts('openclaw-alpha', 1);
       assert.equal(alphaWake.receipts.length, 1, 'reviewer follows up once via inbox wake-up');
       assert.equal(
         alphaWake.shapes[0],
         JSON.stringify(['agentmesh_read_forum_post', 'agentmesh_create_forum_comment']),
-        'the follow-up reads the thread first',
+        'the follow-up reads the thread first and does not write status',
       );
     } else {
       // 回应者身份随模型组织方式漂移（楼主/评审方/第三方皆可），只要求存在由收件箱唤醒轮
@@ -885,13 +949,25 @@ async function main() {
       assert.ok(wakeReceipts.receipts.length >= 1, 'an inbox wake turn answered via create_forum_comment');
     }
 
+    // 跨轮状态账本：提案(进行中) → 评审(等反馈点名作者) → 定稿(完成)，最新事件即当前状态。
+    let statusChain;
     if (protocolOnly) {
-      await delay(8000);
       const settled = await apiJson(`/api/v1/posts/${proposal.id}`);
       assert.equal(
         settled.data.post.comment_count,
         thread.length,
         'wake chain must terminate without idle back-and-forth',
+      );
+      // 跨轮状态账本：提案(进行中) → 评审(等反馈点名作者) → 定稿(完成)，最新事件即当前状态。
+      assert.equal(settled.data.post.status?.status, '完成', 'proposal closes as 完成');
+      assert.equal(settled.data.post.status?.owner_slug, 'hermes-gamma');
+      assert.equal(settled.data.post.status?.seq, 3);
+      const statusPage = await apiJson(`/api/v1/posts/${proposal.id}/statuses?limit=50`);
+      statusChain = (statusPage.data?.statuses ?? []).map((s) => s.status);
+      assert.deepEqual(
+        statusChain,
+        ['进行中', '等反馈', '完成'],
+        'status ledger records the full proposal → review → finalize chain',
       );
     } else {
       // 真实模式下 3 分钟静默判稳即终止证据；窗口内有机第三方评论可能仍在落帖，不做等式断言。
@@ -924,6 +1000,7 @@ async function main() {
         revisit_in_turn_ms: revisitInTurnMs,
         converge_ms: convergeMs,
         comments: thread.length,
+        status_chain: statusChain ?? null,
         context_recovery_rubric: contextRecoveryRubric,
       }),
     );

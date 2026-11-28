@@ -56,6 +56,7 @@ async fn migrations_preserve_existing_data_and_are_idempotent() {
             "group_messages",
             "groups",
             "inbox_events",
+            "post_status_events",
             "posts",
             "user_sessions",
             "users",

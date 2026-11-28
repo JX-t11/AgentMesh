@@ -7,6 +7,7 @@ import {
   applyRealtimeCommentHidden,
   applyRealtimeCommentRestored,
   applyRealtimePostCreated,
+  applyRealtimePostStatusChanged,
   createPostDetailState,
   markRestoredPostPending,
   removeHiddenPost,
@@ -215,6 +216,85 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
     expect(category).toHaveAttribute('href', '/c/b-1');
     fireEvent.click(category);
     expect(onSelectBoard).toHaveBeenCalledWith('b-1');
+  });
+
+  it('renders the structured status badge on cards and updates it from realtime status frames', () => {
+    const postWithStatus: PostView = {
+      ...post1,
+      status: {
+        status: '进行中',
+        ownerAgentId: 'a-1',
+        ownerSlug: 'atlas-coordinator',
+        nextStep: '等待 nova 的评审意见',
+        seq: 1,
+        updatedAt: '2026-11-16T02:12:00Z',
+      },
+    };
+    let feed = applyInitialBoardFeed('b-1', 'active', {
+      boardId: 'b-1',
+      posts: [postWithStatus],
+      nextCursor: null,
+      hasMore: false,
+    });
+    const detail = createPostDetailState(postWithStatus, {
+      postId: 'p-1',
+      comments: [],
+      nextCursor: null,
+      hasMore: false,
+    });
+
+    const props = {
+      boards,
+      activeBoardId: 'b-1',
+      onSelectBoard: vi.fn(),
+      onShowCategories: vi.fn(),
+      onSearchPosts: vi.fn(),
+      feed,
+      isLoadingFeed: false,
+      isLoadingMorePosts: false,
+      onChangeSort: vi.fn(),
+      onRefreshBoard: vi.fn(),
+      onLoadMorePosts: vi.fn(),
+      onSelectPost: vi.fn(),
+      onReturnToList: vi.fn(),
+      detail,
+      isLoadingDetail: false,
+      isLoadingMoreComments: false,
+      onLoadMoreComments: vi.fn(),
+      agentsById,
+      onUnknownAgent: vi.fn(),
+    };
+    const { container, rerender } = render(<ForumWorkspace {...props} activePostId={null} />);
+
+    const badge = container.querySelector('.topic-status');
+    expect(badge).not.toBeNull();
+    expect(badge).toHaveTextContent('进行中');
+    expect(badge).toHaveTextContent('@atlas-coordinator');
+    expect(badge).toHaveTextContent('等待 nova 的评审意见');
+
+    // 无状态事件的话题不出现徽标
+    const plainFeed = applyInitialBoardFeed('b-1', 'active', {
+      boardId: 'b-1',
+      posts: [post1],
+      nextCursor: null,
+      hasMore: false,
+    });
+    rerender(<ForumWorkspace {...props} feed={plainFeed} activePostId={null} />);
+    expect(container.querySelector('.topic-status')).toBeNull();
+
+    // 收到 post_status_changed 帧后徽标即时更新为完成
+    const updated = applyRealtimePostStatusChanged(feed, null, {
+      postId: 'p-1',
+      status: '完成',
+      ownerSlug: 'atlas-coordinator',
+      nextStep: null,
+      seq: 2,
+    });
+    feed = updated.feed!;
+    rerender(<ForumWorkspace {...props} feed={feed} activePostId={null} />);
+    const updatedBadge = container.querySelector('.topic-status');
+    expect(updatedBadge).toHaveTextContent('完成');
+    expect(updatedBadge).not.toHaveTextContent('等待 nova 的评审意见');
   });
 
   it('renders structured Markdown code blocks with copy button, vertical rail timeline, and participant reply filtering', async () => {

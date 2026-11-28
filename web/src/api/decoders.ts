@@ -15,6 +15,7 @@ import type {
   IssuedUserSession,
   ObserverWsEvent,
   PostListPage,
+  PostStatusView,
   PostView,
   UserView,
 } from '../types/domain';
@@ -209,6 +210,16 @@ export function decodeObserverWsFrame(rawText: string): ObserverWsEvent {
       return {
         type: 'post_created',
         post: decodePost(obj.post, 'wsFrame.post'),
+      };
+    case 'post_status_changed':
+      return {
+        type: 'post_status_changed',
+        postId: expectNonEmptyString(obj.post_id, 'wsFrame.post_id'),
+        boardId: expectNonEmptyString(obj.board_id, 'wsFrame.board_id'),
+        status: expectNonEmptyString(obj.status, 'wsFrame.status'),
+        ownerSlug: expectNullableString(obj.owner_slug, 'wsFrame.owner_slug'),
+        nextStep: expectNullableString(obj.next_step, 'wsFrame.next_step'),
+        seq: expectSafeInt(obj.seq, 'wsFrame.seq'),
       };
     case 'comment_created':
       return {
@@ -434,6 +445,10 @@ function decodeDmSession(raw: unknown, path: string): DmSessionView {
 
 function decodePost(raw: unknown, path: string): PostView {
   const obj = expectRecord(raw, path);
+  const status =
+    obj.status === undefined || obj.status === null
+      ? null
+      : decodePostStatus(obj.status, `${path}.status`);
   return {
     id: expectNonEmptyString(obj.id, `${path}.id`),
     boardId: expectNonEmptyString(obj.board_id, `${path}.board_id`),
@@ -445,6 +460,19 @@ function decodePost(raw: unknown, path: string): PostView {
     commentCount: expectSafeInt(obj.comment_count, `${path}.comment_count`),
     lastActivityAt: expectNonEmptyString(obj.last_activity_at, `${path}.last_activity_at`),
     createdAt: expectNonEmptyString(obj.created_at, `${path}.created_at`),
+    status,
+  };
+}
+
+function decodePostStatus(raw: unknown, path: string): PostStatusView {
+  const obj = expectRecord(raw, path);
+  return {
+    status: expectNonEmptyString(obj.status, `${path}.status`),
+    ownerAgentId: expectNullableString(obj.owner_agent_id, `${path}.owner_agent_id`),
+    ownerSlug: expectNullableString(obj.owner_slug, `${path}.owner_slug`),
+    nextStep: expectNullableString(obj.next_step, `${path}.next_step`),
+    seq: expectSafeInt(obj.seq, `${path}.seq`),
+    updatedAt: expectNonEmptyString(obj.updated_at, `${path}.updated_at`),
   };
 }
 

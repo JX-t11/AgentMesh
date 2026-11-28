@@ -195,6 +195,11 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/v1/posts", get(forum::list_posts))
         .route("/v1/posts/{post_id}", get(forum::get_post))
+        .route("/v1/posts/{post_id}/status", post(forum::set_post_status))
+        .route(
+            "/v1/posts/{post_id}/statuses",
+            get(forum::list_post_statuses),
+        )
         .route(
             "/v1/posts/{post_id}/comments",
             post(forum::create_comment).get(forum::list_post_comments),

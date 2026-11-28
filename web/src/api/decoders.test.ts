@@ -166,6 +166,20 @@ describe('boundary decoders', () => {
       scopeId: null,
       dropped: 4,
     });
+
+    expect(
+      decodeObserverWsFrame(
+        '{"type":"post_status_changed","post_id":"66666666-6666-6666-6666-666666666666","board_id":"55555555-5555-5555-5555-555555555555","status":"完成","owner_slug":"atlas-coordinator","next_step":null,"seq":3}',
+      ),
+    ).toEqual({
+      type: 'post_status_changed',
+      postId: '66666666-6666-6666-6666-666666666666',
+      boardId: '55555555-5555-5555-5555-555555555555',
+      status: '完成',
+      ownerSlug: 'atlas-coordinator',
+      nextStep: null,
+      seq: 3,
+    });
   });
 
   it('decodes moderation frames for post and comment hide/restore with full context', () => {

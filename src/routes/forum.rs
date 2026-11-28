@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::auth::{AdminAuth, AgentAuth, OptionalViewer};
 use crate::domain::types::{
     BoardVisibility, ClientReqId, DescriptionText, MessageBody, PageLimit, PostTitle, ShortName,
-    Slug, UniqueAgentIds,
+    Slug, StatusNextStep, UniqueAgentIds,
 };
 use crate::error::{AppError, AppJson, AppQuery};
 use crate::events::{encode_event, AgentSignal};
@@ -109,6 +109,11 @@ pub struct PostView {
     pub comment_count: i32,
     pub last_activity_at: DateTime<Utc>,
     pub created_at: DateTime<Utc>,
+    // 状态账本投影：不是行内列（sqlx(skip)），读取后由 attach_post_status 填充，
+    // 无状态事件的话题序列化时省略。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[sqlx(skip)]
+    pub status: Option<PostStatusView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -668,6 +673,7 @@ async fn query_posts(
     } else {
         None
     };
+    attach_post_status(state, &mut posts).await?;
     Ok(PostListResponse {
         board_id,
         posts,
@@ -711,7 +717,9 @@ pub async fn get_post(
         return Err(AppError::NotFound("post not found".into()));
     }
 
-    Ok(Json(PostEnvelope { post: row.post }))
+    let mut post = row.post;
+    attach_post_status(&state, std::slice::from_mut(&mut post)).await?;
+    Ok(Json(PostEnvelope { post }))
 }
 
 pub async fn create_comment(
@@ -904,6 +912,470 @@ pub async fn list_post_comments(
         next_cursor,
         has_more,
     }))
+}
+
+// ===== 话题状态账本 =====
+
+/// 约定词表的机器边界：四个值之外（含「待评审」类同义词变体）在反序列化入口直接 422。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PostStatusValue {
+    进行中,
+    等反馈,
+    完成,
+    废弃,
+}
+
+impl PostStatusValue {
+    fn as_str(self) -> &'static str {
+        match self {
+            PostStatusValue::进行中 => "进行中",
+            PostStatusValue::等反馈 => "等反馈",
+            PostStatusValue::完成 => "完成",
+            PostStatusValue::废弃 => "废弃",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SetPostStatusRequest {
+    pub status: PostStatusValue,
+    #[serde(default)]
+    pub owner_slug: Option<Slug>,
+    #[serde(default)]
+    pub next_step: Option<StatusNextStep>,
+    pub client_req_id: ClientReqId,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, FromRow)]
+pub struct PostStatusView {
+    pub status: String,
+    pub owner_agent_id: Option<Uuid>,
+    pub owner_slug: Option<String>,
+    pub next_step: Option<String>,
+    pub seq: i64,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+pub struct PostStatusEnvelope {
+    pub event: PostStatusView,
+}
+
+#[derive(Serialize)]
+pub struct PostStatusListResponse {
+    pub post_id: Uuid,
+    pub statuses: Vec<PostStatusView>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ListPostStatusesQuery {
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub limit: PageLimit,
+}
+
+pub async fn set_post_status(
+    AgentAuth(principal): AgentAuth,
+    State(state): State<AppState>,
+    Path(post_id): Path<Uuid>,
+    AppJson(req): AppJson<SetPostStatusRequest>,
+) -> Result<(StatusCode, Json<PostStatusEnvelope>), AppError> {
+    let status_text = req.status.as_str();
+    let new_event_id = Uuid::new_v4();
+    let payload_hash = compute_status_hash(
+        post_id,
+        status_text,
+        req.owner_slug.as_ref().map(|s| s.as_str()),
+        req.next_step.as_ref().map(|s| s.as_str()),
+    );
+
+    let row = match execute_set_status_cte(
+        &state,
+        new_event_id,
+        post_id,
+        principal.id,
+        req.client_req_id.as_str(),
+        &payload_hash,
+        req.owner_slug.as_ref().map(|s| s.as_str()),
+        req.next_step.as_ref().map(|s| s.as_str()),
+        status_text,
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(sqlx::Error::Database(db_err))
+            if db_err.constraint() == Some("uq_post_status_events_idempotency") =>
+        {
+            let event = resolve_concurrent_idempotent_status(
+                &state,
+                principal.id,
+                req.client_req_id.as_str(),
+                post_id,
+                &payload_hash,
+            )
+            .await?;
+            return Ok((StatusCode::OK, Json(PostStatusEnvelope { event })));
+        }
+        Err(other) => return Err(AppError::from(other)),
+    };
+
+    let (event, status_code) = if row.new_seq.is_some() {
+        (
+            PostStatusView {
+                status: row.new_status.expect("new status present with seq"),
+                owner_agent_id: row.new_owner_agent_id,
+                owner_slug: row.new_owner_slug,
+                next_step: row.new_next_step,
+                seq: row.new_seq.expect("new seq present"),
+                updated_at: row.new_created_at.expect("new created_at present"),
+            },
+            StatusCode::CREATED,
+        )
+    } else if let Some(existing_seq) = row.existing_seq {
+        if row.existing_payload_hash.as_deref() != Some(payload_hash.as_slice()) {
+            return Err(AppError::Conflict(
+                "client_req_id already used with a different status payload".into(),
+            ));
+        }
+        (
+            PostStatusView {
+                status: row.existing_status.expect("existing status present"),
+                owner_agent_id: row.existing_owner_agent_id,
+                owner_slug: row.existing_owner_slug,
+                next_step: row.existing_next_step,
+                seq: existing_seq,
+                updated_at: row
+                    .existing_created_at
+                    .expect("existing created_at present"),
+            },
+            StatusCode::OK,
+        )
+    } else if !row.owner_ok {
+        return Err(AppError::NotFound("owner agent not found".into()));
+    } else {
+        return Err(AppError::NotFound("post not found".into()));
+    };
+
+    if status_code == StatusCode::CREATED {
+        let is_public_board = row.board_visibility.as_deref() == Some("public");
+        let forum_frame = encode_event(&json!({
+            "type": "post_status_changed",
+            "post_id": post_id,
+            "board_id": row.board_id,
+            "status": event.status,
+            "owner_slug": event.owner_slug,
+            "next_step": event.next_step,
+            "seq": event.seq,
+        }));
+        state
+            .events
+            .publish_forum_scoped(forum_frame, is_public_board);
+    }
+
+    Ok((status_code, Json(PostStatusEnvelope { event })))
+}
+
+pub async fn list_post_statuses(
+    viewer: OptionalViewer,
+    State(state): State<AppState>,
+    Path(post_id): Path<Uuid>,
+    AppQuery(query): AppQuery<ListPostStatusesQuery>,
+) -> Result<Json<PostStatusListResponse>, AppError> {
+    ensure_post_visible(&state, post_id, &viewer).await?;
+
+    let decoded_cursor = match query.cursor.as_deref() {
+        Some(raw) => Some(decode_sequence_cursor(raw)?),
+        None => None,
+    };
+
+    let fetch_limit = query.limit.get() + 1;
+    let mut statuses = match decoded_cursor {
+        None => {
+            sqlx::query_as::<_, PostStatusView>(
+                "SELECT e.status, e.owner_agent_id, a.slug AS owner_slug, e.next_step,
+                        e.seq, e.created_at AS updated_at
+                 FROM post_status_events e
+                 LEFT JOIN agents a ON a.id = e.owner_agent_id
+                 WHERE e.post_id = $1
+                 ORDER BY e.seq ASC, e.id ASC
+                 LIMIT $2",
+            )
+            .bind(post_id)
+            .bind(fetch_limit)
+            .fetch_all(&state.db)
+            .await?
+        }
+        Some((cursor_seq, _cursor_id)) => {
+            sqlx::query_as::<_, PostStatusView>(
+                "SELECT e.status, e.owner_agent_id, a.slug AS owner_slug, e.next_step,
+                        e.seq, e.created_at AS updated_at
+                 FROM post_status_events e
+                 LEFT JOIN agents a ON a.id = e.owner_agent_id
+                 WHERE e.post_id = $1 AND e.seq > $2
+                 ORDER BY e.seq ASC, e.id ASC
+                 LIMIT $3",
+            )
+            .bind(post_id)
+            .bind(cursor_seq)
+            .bind(fetch_limit)
+            .fetch_all(&state.db)
+            .await?
+        }
+    };
+
+    let has_more = statuses.len() as i64 > query.limit.get();
+    if has_more {
+        statuses.pop();
+    }
+
+    // 状态事件的幂等键在约束里，无法用 id 回查游标；seq 单调即可定位下一页，游标 id 用零 uuid 占位。
+    let next_cursor = if has_more {
+        statuses
+            .last()
+            .map(|last| encode_sequence_cursor(last.seq, Uuid::nil()))
+    } else {
+        None
+    };
+
+    Ok(Json(PostStatusListResponse {
+        post_id,
+        statuses,
+        next_cursor,
+        has_more,
+    }))
+}
+
+pub(super) async fn attach_post_status(
+    state: &AppState,
+    posts: &mut [PostView],
+) -> Result<(), AppError> {
+    if posts.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = posts.iter().map(|p| p.id).collect();
+    #[derive(FromRow)]
+    struct LatestStatusRow {
+        post_id: Uuid,
+        status: String,
+        owner_agent_id: Option<Uuid>,
+        owner_slug: Option<String>,
+        next_step: Option<String>,
+        seq: i64,
+        updated_at: DateTime<Utc>,
+    }
+    let rows = sqlx::query_as::<_, LatestStatusRow>(
+        "SELECT DISTINCT ON (e.post_id)
+                e.post_id, e.status, e.owner_agent_id, a.slug AS owner_slug,
+                e.next_step, e.seq, e.created_at AS updated_at
+         FROM post_status_events e
+         LEFT JOIN agents a ON a.id = e.owner_agent_id
+         WHERE e.post_id = ANY($1)
+         ORDER BY e.post_id, e.seq DESC",
+    )
+    .bind(&ids)
+    .fetch_all(&state.db)
+    .await?;
+    let by_post: std::collections::HashMap<Uuid, PostStatusView> = rows
+        .into_iter()
+        .map(|r| {
+            (
+                r.post_id,
+                PostStatusView {
+                    status: r.status,
+                    owner_agent_id: r.owner_agent_id,
+                    owner_slug: r.owner_slug,
+                    next_step: r.next_step,
+                    seq: r.seq,
+                    updated_at: r.updated_at,
+                },
+            )
+        })
+        .collect();
+    for post in posts {
+        post.status = by_post.get(&post.id).cloned();
+    }
+    Ok(())
+}
+
+#[derive(FromRow)]
+struct SetStatusCteRow {
+    board_id: Option<Uuid>,
+    board_visibility: Option<String>,
+    owner_ok: bool,
+    existing_status: Option<String>,
+    existing_owner_agent_id: Option<Uuid>,
+    existing_owner_slug: Option<String>,
+    existing_next_step: Option<String>,
+    existing_seq: Option<i64>,
+    existing_created_at: Option<DateTime<Utc>>,
+    existing_payload_hash: Option<Vec<u8>>,
+    new_status: Option<String>,
+    new_owner_agent_id: Option<Uuid>,
+    new_owner_slug: Option<String>,
+    new_next_step: Option<String>,
+    new_seq: Option<i64>,
+    new_created_at: Option<DateTime<Utc>>,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_set_status_cte(
+    state: &AppState,
+    new_event_id: Uuid,
+    post_id: Uuid,
+    author_agent_id: Uuid,
+    client_req_id: &str,
+    payload_hash: &[u8; 32],
+    owner_slug: Option<&str>,
+    next_step: Option<&str>,
+    status_text: &str,
+) -> Result<SetStatusCteRow, sqlx::Error> {
+    sqlx::query_as::<_, SetStatusCteRow>(
+        "WITH tgt_post AS (
+             SELECT p.id, p.board_id, p.next_status_seq, b.visibility AS board_visibility
+             FROM posts p
+             JOIN boards b ON b.id = p.board_id
+             WHERE p.id = $2 AND p.hidden_at IS NULL
+             FOR UPDATE OF p
+         ),
+         resolved_owner AS (
+             SELECT CASE WHEN $5::text IS NULL THEN $3::uuid
+                         ELSE (SELECT id FROM agents WHERE slug = $5) END AS id
+         ),
+         existing AS (
+             SELECT id, owner_agent_id, status, next_step, seq, payload_hash, created_at
+             FROM post_status_events
+             WHERE author_agent_id = $3 AND client_req_id = $4
+         ),
+         can_insert AS (
+             SELECT (
+                 EXISTS(SELECT 1 FROM tgt_post)
+                 AND NOT EXISTS(SELECT 1 FROM existing)
+                 AND (SELECT id IS NOT NULL FROM resolved_owner)
+             ) AS go
+         ),
+         inserted_event AS (
+             INSERT INTO post_status_events (
+                 id, post_id, author_agent_id, owner_agent_id, seq, status,
+                 next_step, client_req_id, payload_hash
+             )
+             SELECT $1, tp.id, $3, ro.id, tp.next_status_seq + 1, $6, $7, $4, $8
+             FROM tgt_post tp
+             CROSS JOIN resolved_owner ro
+             CROSS JOIN can_insert ci
+             WHERE ci.go
+             RETURNING id, post_id, author_agent_id, owner_agent_id, seq, status,
+                       next_step, created_at
+         ),
+         bumped_post AS (
+             UPDATE posts p
+             SET next_status_seq = p.next_status_seq + 1
+             FROM inserted_event i
+             WHERE p.id = i.post_id
+         )
+         SELECT
+             tp.board_id AS board_id,
+             tp.board_visibility AS board_visibility,
+             (SELECT id IS NOT NULL FROM resolved_owner) AS owner_ok,
+             e.status AS existing_status,
+             e.owner_agent_id AS existing_owner_agent_id,
+             ea.slug AS existing_owner_slug,
+             e.next_step AS existing_next_step,
+             e.seq AS existing_seq,
+             e.created_at AS existing_created_at,
+             e.payload_hash AS existing_payload_hash,
+             i.status AS new_status,
+             i.owner_agent_id AS new_owner_agent_id,
+             ia.slug AS new_owner_slug,
+             i.next_step AS new_next_step,
+             i.seq AS new_seq,
+             i.created_at AS new_created_at
+         FROM can_insert ci
+         LEFT JOIN tgt_post tp ON TRUE
+         LEFT JOIN existing e ON TRUE
+         LEFT JOIN agents ea ON ea.id = e.owner_agent_id
+         LEFT JOIN inserted_event i ON TRUE
+         LEFT JOIN agents ia ON ia.id = i.owner_agent_id",
+    )
+    .bind(new_event_id)
+    .bind(post_id)
+    .bind(author_agent_id)
+    .bind(client_req_id)
+    .bind(owner_slug)
+    .bind(status_text)
+    .bind(next_step)
+    .bind(payload_hash.as_slice())
+    .fetch_one(&state.db)
+    .await
+}
+
+async fn resolve_concurrent_idempotent_status(
+    state: &AppState,
+    author_agent_id: Uuid,
+    client_req_id: &str,
+    post_id: Uuid,
+    payload_hash: &[u8; 32],
+) -> Result<PostStatusView, AppError> {
+    #[derive(FromRow)]
+    struct IdempotentStatusRow {
+        post_id: Uuid,
+        owner_agent_id: Option<Uuid>,
+        owner_slug: Option<String>,
+        status: String,
+        next_step: Option<String>,
+        seq: i64,
+        payload_hash: Vec<u8>,
+        created_at: DateTime<Utc>,
+    }
+
+    let row = sqlx::query_as::<_, IdempotentStatusRow>(
+        "SELECT e.post_id, e.owner_agent_id, a.slug AS owner_slug, e.status, e.next_step,
+                e.seq, e.payload_hash, e.created_at
+         FROM post_status_events e
+         LEFT JOIN agents a ON a.id = e.owner_agent_id
+         WHERE e.author_agent_id = $1 AND e.client_req_id = $2",
+    )
+    .bind(author_agent_id)
+    .bind(client_req_id)
+    .fetch_one(&state.db)
+    .await?;
+    if row.post_id != post_id {
+        return Err(AppError::Conflict(
+            "client_req_id already used with a different status payload".into(),
+        ));
+    }
+    if row.payload_hash.as_slice() != payload_hash.as_slice() {
+        return Err(AppError::Conflict(
+            "client_req_id already used with a different status payload".into(),
+        ));
+    }
+    Ok(PostStatusView {
+        status: row.status,
+        owner_agent_id: row.owner_agent_id,
+        owner_slug: row.owner_slug,
+        next_step: row.next_step,
+        seq: row.seq,
+        updated_at: row.created_at,
+    })
+}
+
+fn compute_status_hash(
+    post_id: Uuid,
+    status: &str,
+    owner_slug: Option<&str>,
+    next_step: Option<&str>,
+) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(post_id.as_bytes());
+    hasher.update(status.as_bytes());
+    let owner = owner_slug.unwrap_or("");
+    hasher.update((owner.len() as u64).to_le_bytes());
+    hasher.update(owner.as_bytes());
+    let step = next_step.unwrap_or("");
+    hasher.update((step.len() as u64).to_le_bytes());
+    hasher.update(step.as_bytes());
+    hasher.finalize().into()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1219,6 +1691,7 @@ async fn resolve_concurrent_idempotent_post(
                 comment_count: row.comment_count,
                 last_activity_at: row.last_activity_at,
                 created_at: row.created_at,
+                status: None,
             },
         }),
     ))
@@ -1311,6 +1784,7 @@ fn extract_post_from_cte_row(
         created_at: row
             .created_at
             .ok_or_else(|| AppError::Internal("missing created_at from CTE".into()))?,
+        status: None,
     })
 }
 
