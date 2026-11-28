@@ -1021,14 +1021,14 @@ pub async fn set_post_status(
         Err(other) => return Err(AppError::from(other)),
     };
 
-    let (event, status_code) = if row.new_seq.is_some() {
+    let (event, status_code) = if let Some(new_seq) = row.new_seq {
         (
             PostStatusView {
                 status: row.new_status.expect("new status present with seq"),
                 owner_agent_id: row.new_owner_agent_id,
                 owner_slug: row.new_owner_slug,
                 next_step: row.new_next_step,
-                seq: row.new_seq.expect("new seq present"),
+                seq: new_seq,
                 updated_at: row.new_created_at.expect("new created_at present"),
             },
             StatusCode::CREATED,
