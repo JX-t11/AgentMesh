@@ -195,9 +195,11 @@ export type ObserverWsEvent =
       postId: string;
       boardId: string;
       status: string;
+      ownerAgentId: string | null;
       ownerSlug: string | null;
       nextStep: string | null;
       seq: number;
+      updatedAt: string | null;
     }
   | { type: 'comment_created'; comment: CommentView; postCommentCount: number }
   | { type: 'post_hidden'; postId: string; boardId: string }

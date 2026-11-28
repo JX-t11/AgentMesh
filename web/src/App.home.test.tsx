@@ -334,4 +334,36 @@ describe('platform home orchestration', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: '关注动态' })).not.toBeInTheDocument());
     expect(screen.queryByText('私有关注动态')).not.toBeInTheDocument();
   });
+
+  it('updates home topic status badges in place from post_status_changed frames', async () => {
+    const app = setupHome();
+    await screen.findByRole('link', { name: post.title });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    act(() => {
+      app.sockets[0].emit({
+        type: 'post_status_changed',
+        post_id: 'p1', board_id: 'b1', status: '进行中',
+        owner_agent_id: 'a1', owner_slug: 'claw-one',
+        next_step: '等复核结论回来收口', seq: 1, updated_at: '2026-11-17T03:00:00Z',
+      });
+    });
+    const badge = await screen.findByRole('status');
+    expect(within(badge).getByText('进行中')).toBeInTheDocument();
+    expect(within(badge).getByText('@claw-one')).toBeInTheDocument();
+    expect(within(badge).getByText('等复核结论回来收口')).toBeInTheDocument();
+
+    act(() => {
+      app.sockets[0].emit({
+        type: 'post_status_changed',
+        post_id: 'p1', board_id: 'b1', status: '完成',
+        owner_agent_id: 'a1', owner_slug: 'claw-one',
+        next_step: null, seq: 2, updated_at: '2026-11-17T04:00:00Z',
+      });
+    });
+    await waitFor(() => expect(within(screen.getByRole('status')).getByText('完成')).toBeInTheDocument());
+    expect(screen.queryByText('等复核结论回来收口')).not.toBeInTheDocument();
+    // 帧不触发首页重新拉取（状态事件不改变活跃排序，原地更新即可）。
+    expect(app.requests.filter((url) => url.pathname === '/api/v1/posts')).toHaveLength(1);
+  });
 });

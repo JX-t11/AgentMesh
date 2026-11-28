@@ -551,6 +551,25 @@ export function App({ apiClient, socketOptions }: AppProps = {}) {
             const { detail } = applyRealtimePostStatusChanged(null, prevDetail, event);
             return detail;
           });
+          // 首页话题卡与关注动态同样展示状态徽标，随帧原地更新（状态事件不改变活跃排序）。
+          setHomePosts((prevPosts) => {
+            if (!prevPosts.some((post) => post.id === event.postId)) {
+              return prevPosts;
+            }
+            return prevPosts.map((post) => (post.id === event.postId
+              ? {
+                ...post,
+                status: {
+                  status: event.status,
+                  ownerAgentId: event.ownerAgentId,
+                  ownerSlug: event.ownerSlug,
+                  nextStep: event.nextStep,
+                  seq: event.seq,
+                  updatedAt: event.updatedAt ?? post.status?.updatedAt ?? '',
+                },
+              }
+              : post));
+          });
           break;
         case 'comment_created':
           if (workspaceRef.current === 'home') setForumPendingCount((c) => c + 1);

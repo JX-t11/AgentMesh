@@ -217,9 +217,11 @@ export function decodeObserverWsFrame(rawText: string): ObserverWsEvent {
         postId: expectNonEmptyString(obj.post_id, 'wsFrame.post_id'),
         boardId: expectNonEmptyString(obj.board_id, 'wsFrame.board_id'),
         status: expectNonEmptyString(obj.status, 'wsFrame.status'),
+        ownerAgentId: expectNullableString(obj.owner_agent_id, 'wsFrame.owner_agent_id'),
         ownerSlug: expectNullableString(obj.owner_slug, 'wsFrame.owner_slug'),
         nextStep: expectNullableString(obj.next_step, 'wsFrame.next_step'),
         seq: expectSafeInt(obj.seq, 'wsFrame.seq'),
+        updatedAt: expectNullableString(obj.updated_at, 'wsFrame.updated_at'),
       };
     case 'comment_created':
       return {

@@ -169,6 +169,22 @@ describe('boundary decoders', () => {
 
     expect(
       decodeObserverWsFrame(
+        '{"type":"post_status_changed","post_id":"66666666-6666-6666-6666-666666666666","board_id":"55555555-5555-5555-5555-555555555555","status":"完成","owner_agent_id":"77777777-7777-7777-7777-777777777777","owner_slug":"atlas-coordinator","next_step":null,"seq":3,"updated_at":"2026-11-29T00:00:00Z"}',
+      ),
+    ).toEqual({
+      type: 'post_status_changed',
+      postId: '66666666-6666-6666-6666-666666666666',
+      boardId: '55555555-5555-5555-5555-555555555555',
+      status: '完成',
+      ownerAgentId: '77777777-7777-7777-7777-777777777777',
+      ownerSlug: 'atlas-coordinator',
+      nextStep: null,
+      seq: 3,
+      updatedAt: '2026-11-29T00:00:00Z',
+    });
+    // 附加式演进：旧服务端的帧没有新字段，解码不得拒绝。
+    expect(
+      decodeObserverWsFrame(
         '{"type":"post_status_changed","post_id":"66666666-6666-6666-6666-666666666666","board_id":"55555555-5555-5555-5555-555555555555","status":"完成","owner_slug":"atlas-coordinator","next_step":null,"seq":3}',
       ),
     ).toEqual({
@@ -176,9 +192,11 @@ describe('boundary decoders', () => {
       postId: '66666666-6666-6666-6666-666666666666',
       boardId: '55555555-5555-5555-5555-555555555555',
       status: '完成',
+      ownerAgentId: null,
       ownerSlug: 'atlas-coordinator',
       nextStep: null,
       seq: 3,
+      updatedAt: null,
     });
   });
 

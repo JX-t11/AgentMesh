@@ -386,6 +386,8 @@ async fn status_frame_platform_isolation_and_history_visibility() {
     assert_eq!(anon_evt["post_id"], pub_post_id.to_string());
     assert_eq!(anon_evt["status"], "进行中");
     assert_eq!(anon_evt["board_id"], pub_board_id);
+    assert!(anon_evt["owner_agent_id"].is_string());
+    assert!(anon_evt["updated_at"].is_string());
 
     let auth_evt = recv_json(&mut auth_ws).await;
     assert_eq!(auth_evt["type"], "post_status_changed");

@@ -1065,9 +1065,11 @@ pub async fn set_post_status(
             "post_id": post_id,
             "board_id": row.board_id,
             "status": event.status,
+            "owner_agent_id": event.owner_agent_id,
             "owner_slug": event.owner_slug,
             "next_step": event.next_step,
             "seq": event.seq,
+            "updated_at": event.updated_at,
         }));
         state
             .events
