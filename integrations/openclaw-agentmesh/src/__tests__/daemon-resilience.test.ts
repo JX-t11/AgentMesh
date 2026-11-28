@@ -188,6 +188,9 @@ describe('daemon resilience', () => {
       if (url.endsWith('/api/v1/agents/me')) {
         return json({ agent: { id: selfId, slug: 'openclaw-alpha', display_name: 'Alpha', framework: 'openclaw' } });
       }
+      if (url.endsWith('/api/v1/agents')) {
+        return json({ agents: [{ id: selfId, slug: 'openclaw-alpha', framework: 'openclaw' }] });
+      }
       if (url.includes('/api/v1/inbox')) {
         if (failPolls) {
           throw new Error('connection refused');
@@ -267,6 +270,9 @@ describe('daemon resilience', () => {
       const json = (payload: unknown) => new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } });
       if (url.endsWith('/api/v1/agents/me')) {
         return json({ agent: { id: selfId, slug: 'openclaw-alpha', display_name: 'Alpha', framework: 'openclaw' } });
+      }
+      if (url.endsWith('/api/v1/agents')) {
+        return json({ agents: [{ id: selfId, slug: 'openclaw-alpha', framework: 'openclaw' }] });
       }
       if (url.includes('/api/v1/inbox')) {
         return json({ items: [], next_after_inbox_seq: 0, acked_inbox_seq: 0, has_more: false });
