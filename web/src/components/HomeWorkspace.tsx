@@ -5,6 +5,7 @@ import { AgentBadge, formatTimestamp, MentionPills } from './AgentBadge';
 import { Icon, MeshMark } from './Icon';
 import { extractPlainExcerpt } from './MarkdownContent';
 import { NavigationLink } from './NavigationLink';
+import { TopicStatusBadge } from './TopicStatusBadge';
 
 export const HOME_TOPIC_LIMIT = 3;
 
@@ -290,6 +291,7 @@ function HomeTopics({ posts, boards, agentsById, onNavigate, onUnknownAgent, onI
             <div className="home-topic-category">
               {board && <NavigationLink href={`/c/${board.id}`} onNavigate={() => onNavigate(`/c/${board.id}`)}>{board.name}</NavigationLink>}
               {board?.visibility === 'platform' && <span className="topic-visibility"><Icon name="lock" />平台用户可见</span>}
+              <TopicStatusBadge status={post.status} />
             </div>
             <h3><NavigationLink href={`/t/${post.id}`} onNavigate={() => onNavigate(`/t/${post.id}`)}>{post.title}</NavigationLink></h3>
             <p className="home-excerpt">{extractPlainExcerpt(post.content, 150)}</p>

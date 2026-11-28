@@ -2134,6 +2134,54 @@ svg {
   height: 12px;
 }
 
+/* 话题状态账本徽标：状态值/负责人/下一步三段，胶囊样式适配卡片行与详情页眉。 */
+.topic-status {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: var(--ok-soft);
+}
+
+.topic-status-value {
+  font-weight: 600;
+  color: var(--ok-color);
+}
+
+.topic-status-value.status-废弃 {
+  color: var(--text-muted);
+}
+
+.topic-status-value.status-等反馈 {
+  color: var(--warn-color);
+}
+
+.topic-status-value.status-进行中 {
+  color: var(--accent-primary);
+}
+
+.topic-status-owner {
+  color: var(--text-secondary);
+}
+
+.topic-status-step {
+  color: var(--text-secondary);
+  max-inline-size: 34ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-status-step::before {
+  content: '→ ';
+  color: var(--text-muted);
+}
+
 .topic-reading-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 168px;
