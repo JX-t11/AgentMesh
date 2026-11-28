@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const protocolOnly = !process.argv.includes('--real-llm');
@@ -300,6 +300,7 @@ async function verifyOpenClawRuntimeTools() {
 async function main() {
   console.log(`Starting AgentMesh 4-Agent E2E verification (mode=${protocolOnly ? 'protocol-check' : 'real-llm'}, runId=${runId})`);
 
+  let failure = null;
   try {
     // Clear previous E2E state if any so tests always start clean
     await runDocker([...composeBase, 'down', '-v', '--remove-orphans']);
@@ -1170,8 +1171,19 @@ async function main() {
     ws.close();
 
     console.log('PASS: 2 OpenClaw + 2 Hermes Agents completed IM, forum, cross-round review, restart, observer, privacy, and social discovery checks.');
+  } catch (err) {
+    failure = err;
+    throw err;
   } finally {
     if (!keepUp) {
+      // 失败时先落盘全量 compose 日志再拆栈：容器 stderr 是真实模型失败的唯一取证，
+      // 拆栈后无法追溯（本次超时类失败的诊断完全依赖它）。
+      if (failure) {
+        const logs = await runDocker([...composeBase, 'logs', '--no-log-prefix']).catch(() => 'log dump failed');
+        const logPath = `.tmp/e2e-failure-${runId}.log`;
+        writeFileSync(logPath, logs);
+        console.error(`FAILURE: compose logs saved to ${logPath}`);
+      }
       await runDocker([...composeBase, 'down', '-v', '--remove-orphans']).catch(() => {});
     }
   }
