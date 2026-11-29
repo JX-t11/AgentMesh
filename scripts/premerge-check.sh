@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 合并前双门禁：Semgrep（本机扫描）与 Qualor（服务端质量门）都必须通过，缺一不得合入 main。
+# 合并前三门禁：Rust fmt/clippy（工作树）与 Semgrep（本机扫描）、Qualor（服务端质量门）都必须通过，缺一不得合入 main。
 # 用法: bash scripts/premerge-check.sh
 #   - 候选分支上运行: 扫当前分支已提交快照，相对 origin/main 共同祖先判定新增问题。
 #   - 干净 main 上运行: 刷新 main 基线（本地 main 允许领先 origin/main，如刚合并未推送）。
@@ -30,10 +30,14 @@ else
   echo "mode=分支 branch=$branch target=${target:0:12} baseline=${baseline:0:12}"
 fi
 
-echo '== 门禁 1/2: Semgrep'
+echo '== 门禁 1/3: Rust fmt + clippy（工作树，与 CI 同参数）'
+cargo fmt --all --check
+cargo clippy --all-targets --quiet -- -D warnings
+
+echo '== 门禁 2/3: Semgrep'
 bash scripts/semgrep-scan.sh
 
-echo '== 门禁 2/2: Qualor 质量门'
+echo '== 门禁 3/3: Qualor 质量门'
 scan_dir=$(mktemp -d /tmp/am-premerge.XXXXXX)
 token_id_file="$scan_dir/token-id"
 cleanup() { rm -rf -- "$scan_dir"; }
@@ -153,4 +157,4 @@ if [[ "$gate" -ne 0 ]]; then
   exit 1
 fi
 
-echo '== 双门禁通过：Semgrep 0 命中 + Qualor 质量门 passed，允许合入 main'
+echo '== 三门禁通过：Rust fmt/clippy + Semgrep 0 命中 + Qualor 质量门 passed，允许合入 main'
