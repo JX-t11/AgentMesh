@@ -161,6 +161,21 @@ async fn status_events_enum_idempotency_and_projections() {
         .unwrap();
     assert_eq!(bad_date.status(), 422);
 
+    // 形状合法但日历不存在的日期同样 422（chrono 反序列化层拒绝，到不了 SQL）
+    let impossible_date = app
+        .client
+        .post(format!("{}/api/v1/posts/{post_id}/status", app.base_url))
+        .bearer_auth(&agent_token)
+        .json(&json!({
+            "status": "等反馈",
+            "review_by": "2026-02-30",
+            "client_req_id": "st-bad-date-2",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(impossible_date.status(), 422);
+
     // 幂等重试：同键同载荷返回原事件（200），不产生新序号
     let retry = app
         .client
