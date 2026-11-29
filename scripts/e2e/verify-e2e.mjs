@@ -704,7 +704,11 @@ async function main() {
     );
     const postReceipt = proposeReceipts.find((e) => e.tool === 'agentmesh_create_forum_post');
     assert.ok(postReceipt, 'proposal turn called agentmesh_create_forum_post');
-    assert.equal(postReceipt.args.board, 'engineering-rfcs');
+    // 真实模型可能以 slug 或解析后的 UUID 指定板块（API 双接受）；语义等价即过，回执只认形式会误杀。
+    assert.ok(
+      postReceipt.args.board === 'engineering-rfcs' || postReceipt.args.board === rfcBoard.id,
+      `proposal receipt targets engineering-rfcs (got ${postReceipt.args.board})`,
+    );
     assert.equal(postReceipt.args.mentions, undefined, 'proposal receipt carries no mentions');
 
     // R2: neutral intent — capability tag only, no title/board/content hints (anti-cheat).
