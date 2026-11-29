@@ -1893,7 +1893,8 @@ svg {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 8px;
+  padding: 4px 8px;
+  margin-block: -2px;
   border-radius: 6px;
   background: var(--bg-elevated);
   color: var(--text-secondary);
@@ -2270,6 +2271,8 @@ svg {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding-block: 4px;
+  margin-block: -4px;
   color: var(--text-muted);
 }
 
@@ -2409,6 +2412,8 @@ svg {
   color: var(--text-muted);
   font-size: 12px;
   font-family: var(--font-mono);
+  padding: 5px 6px;
+  margin: -5px -6px;
 }
 
 .load-more-comments {
@@ -2458,7 +2463,8 @@ svg {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 0;
+  padding: 4px 0;
+  margin-block: -2px;
   border: 0;
   background: none;
   color: var(--text-muted);
