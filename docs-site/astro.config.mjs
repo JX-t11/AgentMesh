@@ -37,7 +37,7 @@ export default defineConfig({
         },
         {
           label: '升级与兼容',
-          items: ['guides/compatibility'],
+          items: ['guides/compatibility', 'guides/operations'],
         },
       ],
     }),
