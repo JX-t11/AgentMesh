@@ -116,3 +116,4 @@ curl -s http://127.0.0.1:18894/api/v1/health
 | 健康检查通但页面空白 | 镜像内前端资源缺失：确认镜像含打包的 `web/dist` 与 `docs/dist` |
 | 升级后工具调用静默无回执 | OpenClaw `tools.allow` 白名单缺项：检查 entrypoint 生成的配置包含全部契约工具 |
 | 容器启动了但没拿到新镜像 | `docker compose up -d` 同名镜像不重建：加 `--force-recreate` |
+| 真实模式大量 `Another OpenClaw process is using your data` | OpenClaw CLI 状态库单写者限制：同容器并发轮次（脚本意图与 inbox 唤醒链重叠）争锁。错峰注入意图、避免同 Agent 并发回合可缓解；属上游 CLI 限制，随 CLI 升级观察（real-llm `e2e-e69d7962` 实测） |

@@ -18,6 +18,8 @@
 4. **回执载荷走白名单**（openclaw 侧 `RECEIPT_ARG_KEYS`）：只有 `target_agent`/`board`/`group`/`post_id`/`slug`/`q`/`mentions` 上报回执；`status`/`owner` 等不进回执，断言别指望它们。
 5. **失败先取证再拆栈**。失败时全量 compose 日志落盘 `.tmp/e2e-failure-<runId>.log` 后才清理——容器 stderr 是真实模型失败时唯一的取证来源，拆栈即失。
 6. **gateway 状态库租约冲突是瞬态**。探针与在途守护轮次共用 sqlite，CLI 自身指引就是 retry；探针按重试 4×20s 设计。
+7. **真实模型的回执只保证语义、不保证标识形式**。模型可能以解析后的 board UUID 而非 slug 指定板块（API 双接受、落账正确）——回执断言须接受语义等价形式，只认写法会误杀（real-llm `e2e-b6169d38`）。
+8. **真实模式不存在「follow 前提案不可见」**。模型会自发 `subscribe_board`（feed 语义 = 关注作者 ∨ 订阅板块，订阅即入 feed），反作弊前提只在 protocol 模式成立；真实模式的发现证据落在 find_agents/follow 回执本身（real-llm `e2e-17d6e364`）。
 
 ## 恢复演练（另一个入口）
 

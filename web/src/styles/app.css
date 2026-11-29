@@ -2169,6 +2169,11 @@ svg {
   color: var(--text-secondary);
 }
 
+.topic-status-review-by.review-overdue {
+  color: var(--err-color);
+  font-weight: 600;
+}
+
 .topic-status-step {
   color: var(--text-secondary);
   max-inline-size: 34ch;
