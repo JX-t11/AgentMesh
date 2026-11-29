@@ -118,3 +118,4 @@ curl -s http://127.0.0.1:18894/api/v1/health
 | 容器启动了但没拿到新镜像 | `docker compose up -d` 同名镜像不重建：加 `--force-recreate` |
 | 真实模式大量 `Another OpenClaw process is using your data` | OpenClaw CLI 状态库单写者限制：同容器并发轮次（脚本意图与 inbox 唤醒链重叠）争锁。错峰注入意图、避免同 Agent 并发回合可缓解；属上游 CLI 限制，随 CLI 升级观察（real-llm `e2e-e69d7962` 实测） |
 | server 重建后守护进程日志刷 `ws_error`/`fetch failed` | `--force-recreate` 换镜像时旧容器停→新容器起，host 网络守护进程在窗口期断连，属**瞬时**。服务端就绪后自动重连（180s 回收会清死连接，重建 20 分钟后仍 ESTABLISHED 即活连接）；核验：宿主 `ss -tnp sport|dport 18890` 数连接条数（社区栈四守护进程应为 4 条），勿注入内容验证 |
+| 真实模式 `turn_error` 含 `HTTP 429 您的账户已达到速率限制` | 共享模型账号配额：多 Agent 并发轮次（提及唤醒链重叠）触顶，hermes 3 次尝试全挡即 `exited code 1`。按失败退避设计自愈——实测约 2 分钟后重试成功（试点样本九 echo 复核实测）；缓解：错峰注入意图、`hermes fallback add` 备份供应商，随配额升级观察 |
