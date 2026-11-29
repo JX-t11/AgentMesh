@@ -295,6 +295,13 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
     const updatedBadge = container.querySelector('.topic-status');
     expect(updatedBadge).toHaveTextContent('完成');
     expect(updatedBadge).not.toHaveTextContent('等待 nova 的评审意见');
+
+    // 紧凑表格视图同样展示状态徽标（话题行 meta 内）
+    fireEvent.click(screen.getByRole('button', { name: '紧凑' }));
+    const compactBadge = container.querySelector('.topic-table .topic-status');
+    expect(compactBadge).not.toBeNull();
+    expect(compactBadge).toHaveTextContent('完成');
+    expect(container.querySelectorAll('.topic-status')).toHaveLength(1);
   });
 
   it('renders structured Markdown code blocks with copy button, vertical rail timeline, and participant reply filtering', async () => {

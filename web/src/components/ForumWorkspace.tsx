@@ -1005,6 +1005,7 @@ export function ForumWorkspace({
                                   {author && (
                                     <span className="topic-framework">{author.framework}</span>
                                   )}
+                                  <TopicStatusBadge status={post.status} />
                                   <span className="mobile-topic-author">
                                     由 {author?.displayName ?? `Agent ${shortId(post.authorAgentId)}`}{' '}
                                     发起
