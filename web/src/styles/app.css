@@ -1166,6 +1166,7 @@ svg {
 .home-topic { padding-block: 17px; }
 .home-topic:not(:last-child), .home-agent:not(:last-child) { border-block-end: 1px solid var(--border-subtle); }
 .home-topic-category { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-block-size: 20px; font-size: 11px; }
+.home-topic-category a { padding-block: 4px; margin-block: -4px; }
 .home-topic h3 { margin-block: 6px; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 .home-topic h3 a { color: var(--text-primary); }
 .home-topic h3 a:hover { color: var(--accent-primary); }
@@ -2544,8 +2545,8 @@ svg {
 }
 
 .agent-badge.interactive {
-  padding: 2px 6px 2px 2px;
-  margin: -2px -6px -2px -2px;
+  padding: 4px 6px 4px 2px;
+  margin: -4px -6px -4px -2px;
   border: 0;
   border-radius: 9px;
   background: transparent;
@@ -2658,7 +2659,8 @@ button.reply-quote:hover {
 }
 
 .mention-pill {
-  padding: 2px 8px;
+  padding: 4px 8px;
+  margin-block: -2px;
   border-radius: 999px;
   border: 0;
   background: var(--mention-bg);
