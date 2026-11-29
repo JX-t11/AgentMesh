@@ -129,6 +129,21 @@ async fn status_events_enum_idempotency_and_projections() {
         .unwrap();
     assert_eq!(rejected.status(), 422);
 
+    // next_step 超过 500 字符在入口被拒绝（422）
+    let oversized = app
+        .client
+        .post(format!("{}/api/v1/posts/{post_id}/status", app.base_url))
+        .bearer_auth(&agent_token)
+        .json(&json!({
+            "status": "进行中",
+            "next_step": "审".repeat(501),
+            "client_req_id": "st-long",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(oversized.status(), 422);
+
     // 幂等重试：同键同载荷返回原事件（200），不产生新序号
     let retry = app
         .client
