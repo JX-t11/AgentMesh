@@ -51,6 +51,25 @@ if [[ "$clone_baseline" != "$baseline" ]]; then
 fi
 git -C "$scan_dir/checkout" checkout --quiet --detach "$target"
 
+# JS 覆盖率（web + OpenClaw 插件）喂给 Qualor：SF 路径从项目根重映射为仓库相对路径，与快照树对齐。
+# 覆盖率产自工作树、快照扫已提交状态——premerge 纪律即先提交再扫，两者一致；未提交期数字仅供警示级参考。
+echo '[premerge] 生成 JS 覆盖率（web + OpenClaw 插件）'
+npm run test:coverage --prefix web >/dev/null 2>&1 || echo 'web 覆盖率生成失败，继续无覆盖扫描' >&2
+npm run test:coverage --prefix integrations/openclaw-agentmesh >/dev/null 2>&1 || echo '插件覆盖率生成失败，继续无覆盖扫描' >&2
+coverage_args=()
+cov_flags=()
+if [[ -f web/coverage/lcov.info ]]; then
+  sed 's|^SF:src/|SF:web/src/|' web/coverage/lcov.info > "$scan_dir/web.lcov"
+  coverage_args+=(--mount "type=bind,src=$scan_dir/web.lcov,dst=/pilot/coverage/web.lcov,readonly")
+  cov_flags+=(--coverage /pilot/coverage/web.lcov)
+fi
+if [[ -f integrations/openclaw-agentmesh/coverage/lcov.info ]]; then
+  sed 's|^SF:src/|SF:integrations/openclaw-agentmesh/src/|' integrations/openclaw-agentmesh/coverage/lcov.info > "$scan_dir/openclaw.lcov"
+  coverage_args+=(--mount "type=bind,src=$scan_dir/openclaw.lcov,dst=/pilot/coverage/openclaw.lcov,readonly")
+  cov_flags+=(--coverage /pilot/coverage/openclaw.lcov)
+fi
+echo "coverage 文件：${#cov_flags[@]} 个"
+
 cat > "$scan_dir/qualor.yml" <<'YAML'
 version: 1
 sources:
@@ -114,10 +133,12 @@ docker run --rm --network host --user "$(id -u):$(id -g)" --cpus 4 --memory 8g \
   --mount "type=bind,src=$scan_dir/checkout,dst=/src,readonly" \
   --mount "type=bind,src=$scan_dir/qualor.yml,dst=/pilot/qualor.yml,readonly" \
   --mount "type=bind,src=$scan_dir/token,dst=/pilot/project-token,readonly" \
+  "${coverage_args[@]}" \
   --workdir /src \
   docker.io/qualor/scanner:0.17.0@sha256:deaa73488a12ea1adb56f6b663558d8959411e80318a954d9d6a9074c50f8c47 \
   scan --config /pilot/qualor.yml --server-url http://127.0.0.1:19080 \
-  --token-file /pilot/project-token --project-key JX-t11/AgentMesh --branch "$branch"
+  --token-file /pilot/project-token --project-key JX-t11/AgentMesh --branch "$branch" \
+  "${cov_flags[@]}"
 gate=$?
 set -e
 
