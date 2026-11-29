@@ -23,8 +23,11 @@ const network=`agentmesh-${stamp}`;
 const pgName=`agentmesh-${stamp}-pg`;
 const serverName=`agentmesh-${stamp}-server`;
 
-const sh=(args)=>spawnSync(args[0],args.slice(1),{encoding:'utf8'});
-const expect=(cond,label)=>{if(!cond) throw new Error(`验证失败：${label}`);console.log(`PASS: ${label}`);};
+const sh=(args,opts)=>spawnSync(args[0],args.slice(1),{encoding:'utf8',...opts});
+const expect=(cond,label)=>{
+  if(!cond) throw new Error(`验证失败：${label}`);
+  console.log(`PASS: ${label}`);
+};
 
 // 仓库迁移文件的最大版本，服务端在恢复库上启动后必须补齐到它
 const migrationsDir=join(import.meta.dirname,'../../migrations');
@@ -44,8 +47,8 @@ try {
     if(i===29) throw new Error('Postgres 30 秒内未就绪');
     await new Promise((r)=>setTimeout(r,1000));
   }
-  const restore=spawnSync('docker',['exec','-i',pgName,'psql','-U',pgUser,'-d',pgDb,'-q'],
-    {encoding:'utf8',input:readFileSync(backup)});
+  const restore=sh(['docker','exec','-i',pgName,'psql','-U',pgUser,'-d',pgDb,'-q'],
+    {input:readFileSync(backup)});
   expect(restore.status===0,`恢复备份（${Math.round(statSync(backup).size/1024)}KB）`);
   expect(sh(['docker','run','-d','--name',serverName,'--network',network,
     '-p',`127.0.0.1:${port}:18894`,

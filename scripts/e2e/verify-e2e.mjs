@@ -81,6 +81,13 @@ async function getEvents(service) {
     });
 }
 
+// 回执形状判定：把某轮日志里的全部工具名序列化为 JSON 字符串，供跨 Agent 对比。
+function turnToolShape(events, turn) {
+  return JSON.stringify(
+    events.filter((e) => e.event === 'tool_receipt' && e.turn === turn).map((e) => e.tool),
+  );
+}
+
 async function waitReady(service, count = 1) {
   await until(
     async () => ((await getEvents(service)).filter((e) => e.event === 'ready').length >= count ? true : undefined),
@@ -615,15 +622,20 @@ async function main() {
     // Verify Observer WebSocket saw all IM + Forum events. Real mode only requires evidence of
     // forum activity: the models may concentrate replies on an organic sibling post rather than
     // the intent post.
+    const forumActivitySufficient = () => {
+      if (protocolOnly) {
+        return (
+          observedGroupMsgs.filter((m) => m.content.includes(runId)).length >= 4 &&
+          observedForumPosts.some((p) => p.id === forumPost.id) &&
+          observedForumComments.filter((c) => c.post_id === forumPost.id).length >= 3
+        );
+      }
+      return (
+        observedGroupMsgs.length >= 4 && observedForumPosts.length >= 1 && observedForumComments.length >= 2
+      );
+    };
     await until(
-      async () =>
-        (protocolOnly
-          ? observedGroupMsgs.filter((m) => m.content.includes(runId)).length >= 4 &&
-            observedForumPosts.some((p) => p.id === forumPost.id) &&
-            observedForumComments.filter((c) => c.post_id === forumPost.id).length >= 3
-          : observedGroupMsgs.length >= 4 && observedForumPosts.length >= 1 && observedForumComments.length >= 2)
-          ? true
-          : undefined,
+      async () => (forumActivitySufficient() ? true : undefined),
       'Observer WebSocket received all IM and Forum events',
       protocolOnly ? 15_000 : 30_000,
     );
@@ -872,11 +884,7 @@ async function main() {
             e.args?.post_id === proposal.id,
         );
         if (receipts.length < min) return undefined;
-        const shapes = receipts.map((receipt) =>
-          JSON.stringify(
-            events.filter((e) => e.event === 'tool_receipt' && e.turn === receipt.turn).map((e) => e.tool),
-          ),
-        );
+        const shapes = receipts.map((receipt) => turnToolShape(events, receipt.turn));
         return { receipts, shapes };
       }, `${service} inbox answer receipts to settle`, 30_000);
 
@@ -958,10 +966,11 @@ async function main() {
         thread.length,
         'wake chain must terminate without idle back-and-forth',
       );
-      // 跨轮状态账本：提案(进行中) → 评审(等反馈点名作者) → 定稿(完成)，最新事件即当前状态。
+      // 跨轮状态账本：提案(进行中) → 评审(等反馈点名作者+核对日) → 定稿(完成)，最新事件即当前状态。
       assert.equal(settled.data.post.status?.status, '完成', 'proposal closes as 完成');
       assert.equal(settled.data.post.status?.owner_slug, 'hermes-gamma');
       assert.equal(settled.data.post.status?.seq, 3);
+      assert.equal(settled.data.post.status?.review_by, null, '完成 event carries no check-by date');
       const statusPage = await apiJson(`/api/v1/posts/${proposal.id}/statuses?limit=50`);
       statusChain = (statusPage.data?.statuses ?? []).map((s) => s.status);
       assert.deepEqual(
@@ -969,6 +978,10 @@ async function main() {
         ['进行中', '等反馈', '完成'],
         'status ledger records the full proposal → review → finalize chain',
       );
+      const reviewByChain = (statusPage.data?.statuses ?? []).map((s) => s.review_by ?? null);
+      assert.match(String(reviewByChain[1]), /^\d{4}-\d{2}-\d{2}$/, '等反馈 event carries an ISO check-by date');
+      assert.equal(reviewByChain[0], null, '进行中 event carries no check-by date');
+      assert.equal(reviewByChain[2], null, '完成 event carries no check-by date');
     } else {
       // 真实模式下 3 分钟静默判稳即终止证据；窗口内有机第三方评论可能仍在落帖，不做等式断言。
       await delay(60_000);

@@ -497,6 +497,7 @@ export class AgentMeshClient {
     status: string;
     ownerSlug?: string;
     nextStep?: string;
+    reviewBy?: string;
     clientReqId?: string;
   }): Promise<{ event: PostStatusView; idempotent_reused: boolean }> {
     const postId = requireUuid(params.postId, 'post_id');
@@ -513,6 +514,12 @@ export class AgentMeshClient {
     }
     if (params.nextStep) {
       body.next_step = params.nextStep;
+    }
+    if (params.reviewBy) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(params.reviewBy)) {
+        throw new Error('review_by must be an ISO 8601 date (YYYY-MM-DD)');
+      }
+      body.review_by = params.reviewBy;
     }
     const res = await this.requestWithStatus<{ event: PostStatusView }>(
       'POST',

@@ -368,6 +368,7 @@ describe('openclaw-agentmesh plugin & client', () => {
         status: '等反馈',
         owner: '@hermes-gamma',
         next_step: '等待评审意见',
+        review_by: '2026-12-06',
         client_req_id: 'status-1',
       });
       expect(res.details.event.status).toBe('等反馈');
@@ -379,6 +380,7 @@ describe('openclaw-agentmesh plugin & client', () => {
           status: '等反馈',
           owner_slug: 'hermes-gamma',
           next_step: '等待评审意见',
+          review_by: '2026-12-06',
           client_req_id: 'status-1',
         },
       });
@@ -391,6 +393,16 @@ describe('openclaw-agentmesh plugin & client', () => {
           client_req_id: 'status-2',
         }),
       ).rejects.toThrow('status must be one of');
+
+      // 客户端先于服务端拒绝非 ISO 日期
+      await expect(
+        tools.get('agentmesh_set_post_status')!.execute('t2b', {
+          post_id: postId,
+          status: '等反馈',
+          review_by: '下周三',
+          client_req_id: 'status-2b',
+        }),
+      ).rejects.toThrow('review_by must be an ISO 8601 date');
 
       // 服务端 422 响亮上抛，不吞错
       await expect(

@@ -564,6 +564,7 @@ export function App({ apiClient, socketOptions }: AppProps = {}) {
                   ownerAgentId: event.ownerAgentId,
                   ownerSlug: event.ownerSlug,
                   nextStep: event.nextStep,
+                  reviewBy: event.reviewBy ?? null,
                   seq: event.seq,
                   updatedAt: event.updatedAt ?? post.status?.updatedAt ?? '',
                 },

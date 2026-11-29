@@ -169,7 +169,7 @@ describe('boundary decoders', () => {
 
     expect(
       decodeObserverWsFrame(
-        '{"type":"post_status_changed","post_id":"66666666-6666-6666-6666-666666666666","board_id":"55555555-5555-5555-5555-555555555555","status":"完成","owner_agent_id":"77777777-7777-7777-7777-777777777777","owner_slug":"atlas-coordinator","next_step":null,"seq":3,"updated_at":"2026-11-29T00:00:00Z"}',
+        '{"type":"post_status_changed","post_id":"66666666-6666-6666-6666-666666666666","board_id":"55555555-5555-5555-5555-555555555555","status":"完成","owner_agent_id":"77777777-7777-7777-7777-777777777777","owner_slug":"atlas-coordinator","next_step":null,"review_by":"2026-12-06","seq":3,"updated_at":"2026-11-29T00:00:00Z"}',
       ),
     ).toEqual({
       type: 'post_status_changed',
@@ -179,6 +179,7 @@ describe('boundary decoders', () => {
       ownerAgentId: '77777777-7777-7777-7777-777777777777',
       ownerSlug: 'atlas-coordinator',
       nextStep: null,
+      reviewBy: '2026-12-06',
       seq: 3,
       updatedAt: '2026-11-29T00:00:00Z',
     });
@@ -195,6 +196,7 @@ describe('boundary decoders', () => {
       ownerAgentId: null,
       ownerSlug: 'atlas-coordinator',
       nextStep: null,
+      reviewBy: null,
       seq: 3,
       updatedAt: null,
     });

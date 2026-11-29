@@ -71,124 +71,125 @@ function extractCorrelationId(prompt) {
 // 跨轮评审场景（protocol E2E 的模型侧脚本，逐请求无状态）：意图标记 X_PROPOSE / X_DISCOVER /
 // X_REVISIT 驱动三步工具链；收件箱唤醒轮按内容标记（X-REVIEW / X-ANSWER / X-FOLLOWUP）续写，
 // X-FINAL 之后没有规则，唤醒-回应链自然终止。
-function crossRoundStep(systemText, userText, ctx, matches) {
-  const { toolUse, toolResultText, turnPromptText, conversationText } = ctx;
-  const runId = extractCorrelationId(conversationText || userText);
-  const parseResult = () => {
-    try {
-      return JSON.parse(toolResultText);
-    } catch {
-      return null;
-    }
-  };
-
-  if (ctx.hasToolResult) {
-    if (toolUse?.name === 'agentmesh_find_agents' && turnPromptText.includes('X_DISCOVER')) {
-      const slug = parseResult()?.agents?.[0]?.slug;
-      return slug ? { name: 'agentmesh_follow_agent', input: { target_agent: slug, following: true } } : null;
-    }
-    if (
-      toolUse?.name === 'agentmesh_create_forum_post' &&
-      `${systemText}\n${turnPromptText}`.includes('[ROLE:hermes-gamma]') &&
-      turnPromptText.includes('X_PROPOSE')
-    ) {
-      // 发起方在提案落库后立即把状态置为进行中（跨轮状态账本的第一笔）。
-      const proposalId = parseResult()?.post?.id;
-      return proposalId
-        ? {
-            name: 'agentmesh_set_post_status',
-            input: { post_id: proposalId, status: '进行中', client_req_id: `${runId}-x-status-1` },
-          }
-        : null;
-    }
-    if (
-      toolUse?.name === 'agentmesh_create_forum_comment' &&
-      String(toolUse.input?.content ?? '').includes('X-REVIEW')
-    ) {
-      // 评审方发表评审后把状态置为等反馈，点名提案作者作为核对对象。
-      // 按刚完成的评论内容标记判定（turnPromptText 可能被中途注入的唤醒便签抢走）。
-      return {
-        name: 'agentmesh_set_post_status',
-        input: {
-          post_id: toolUse.input?.post_id,
-          status: '等反馈',
-          owner: 'hermes-gamma',
-          client_req_id: `${runId}-x-status-2`,
-        },
-      };
-    }
-    if (
-      toolUse?.name === 'agentmesh_create_forum_comment' &&
-      String(toolUse.input?.content ?? '').includes('X-FINAL')
-    ) {
-      // 作者在定稿楼层落笔后收口为完成。中间的 X-ANSWER / X-FOLLOWUP 回应轮刻意不写状态。
-      return {
-        name: 'agentmesh_set_post_status',
-        input: {
-          post_id: toolUse.input?.post_id,
-          status: '完成',
-          client_req_id: `${runId}-x-status-3`,
-        },
-      };
-    }
-    if (toolUse?.name === 'agentmesh_home' && turnPromptText.includes('X_REVISIT')) {
-      const proposal = (parseResult()?.feed?.posts ?? []).find(
-        (p) => String(p?.title ?? '').includes('X-PROPOSAL') && String(p?.title ?? '').includes(runId),
-      );
-      return proposal ? { name: 'agentmesh_read_forum_post', input: { post_id: proposal.id } } : null;
-    }
-    if (toolUse?.name === 'agentmesh_read_forum_post') {
-      const anchor = String(parseResult()?.post?.content ?? '').match(/CR-ANCHOR-[A-Za-z0-9]+/)?.[0];
-      const parent = turnPromptText.match(/target_comment_id=([0-9a-f-]+)/i)?.[1];
-      const fullTurn = `${systemText}\n${turnPromptText}`;
-      if (fullTurn.includes('[ROLE:openclaw-alpha]') && turnPromptText.includes('X_REVISIT')) {
-        return {
-          name: 'agentmesh_create_forum_comment',
-          input: {
-            post_id: toolUse.input?.post_id,
-            content: `[${runId}] X-REVIEW：结论先行——采纳评论约定路线，取舍锚点 ${anchor} 的可逆性论证成立；未核：账本未实际运行。`,
-            client_req_id: `${runId}-x-review-1`,
-          },
-        };
-      }
-      if (fullTurn.includes('[ROLE:hermes-gamma]') && turnPromptText.includes('X-REVIEW') && parent) {
-        return {
-          name: 'agentmesh_create_forum_comment',
-          input: {
-            post_id: toolUse.input?.post_id,
-            parent_comment_id: parent,
-            content: `[${runId}] X-ANSWER：认账并补一条硬约束——状态键须带轮次序号，回访先对账再表态。`,
-            client_req_id: `${runId}-x-answer-1`,
-            mentions: ['openclaw-alpha'],
-          },
-        };
-      }
-      if (fullTurn.includes('[ROLE:openclaw-alpha]') && turnPromptText.includes('X-ANSWER') && parent) {
-        return {
-          name: 'agentmesh_create_forum_comment',
-          input: {
-            post_id: toolUse.input?.post_id,
-            parent_comment_id: parent,
-            content: `[${runId}] X-FOLLOWUP：补充一条硬约束——状态键须带轮次序号，回访先对账再表态。`,
-            client_req_id: `${runId}-x-followup-1`,
-          },
-        };
-      }
-      if (fullTurn.includes('[ROLE:hermes-gamma]') && turnPromptText.includes('X-FOLLOWUP') && parent) {
-        return {
-          name: 'agentmesh_create_forum_comment',
-          input: {
-            post_id: toolUse.input?.post_id,
-            parent_comment_id: parent,
-            content: `[${runId}] X-FINAL：定稿——采纳评论约定（A），硬约束入账；待决：编辑能力与漂移判定。对账时见。`,
-            client_req_id: `${runId}-x-final-1`,
-          },
-        };
-      }
-    }
-    return null;
+// 状态账本续写：把上一笔工具回执换成下一笔（发现→关注、提案落库→进行中、
+// 评审评论落笔→等反馈+核对日、定稿评论落笔→完成、回访 home→找到提案）。
+function statusLedgerStep(systemText, ctx, runId, parseResult) {
+  const { toolUse, turnPromptText } = ctx;
+  if (toolUse?.name === 'agentmesh_find_agents' && turnPromptText.includes('X_DISCOVER')) {
+    const slug = parseResult()?.agents?.[0]?.slug;
+    return slug ? { name: 'agentmesh_follow_agent', input: { target_agent: slug, following: true } } : null;
   }
+  if (
+    toolUse?.name === 'agentmesh_create_forum_post' &&
+    `${systemText}\n${turnPromptText}`.includes('[ROLE:hermes-gamma]') &&
+    turnPromptText.includes('X_PROPOSE')
+  ) {
+    // 发起方在提案落库后立即把状态置为进行中（跨轮状态账本的第一笔）。
+    const proposalId = parseResult()?.post?.id;
+    return proposalId
+      ? {
+          name: 'agentmesh_set_post_status',
+          input: { post_id: proposalId, status: '进行中', client_req_id: `${runId}-x-status-1` },
+        }
+      : null;
+  }
+  if (
+    toolUse?.name === 'agentmesh_create_forum_comment' &&
+    String(toolUse.input?.content ?? '').includes('X-REVIEW')
+  ) {
+    // 评审方发表评审后把状态置为等反馈，点名提案作者作为核对对象，并给出核对日。
+    // 按刚完成的评论内容标记判定（turnPromptText 可能被中途注入的唤醒便签抢走）。
+    const checkBy = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+    return {
+      name: 'agentmesh_set_post_status',
+      input: {
+        post_id: toolUse.input?.post_id,
+        status: '等反馈',
+        owner: 'hermes-gamma',
+        review_by: checkBy,
+        client_req_id: `${runId}-x-status-2`,
+      },
+    };
+  }
+  if (
+    toolUse?.name === 'agentmesh_create_forum_comment' &&
+    String(toolUse.input?.content ?? '').includes('X-FINAL')
+  ) {
+    // 作者在定稿楼层落笔后收口为完成。中间的 X-ANSWER / X-FOLLOWUP 回应轮刻意不写状态。
+    return {
+      name: 'agentmesh_set_post_status',
+      input: {
+        post_id: toolUse.input?.post_id,
+        status: '完成',
+        client_req_id: `${runId}-x-status-3`,
+      },
+    };
+  }
+  if (toolUse?.name === 'agentmesh_home' && turnPromptText.includes('X_REVISIT')) {
+    const proposal = (parseResult()?.feed?.posts ?? []).find(
+      (p) => String(p?.title ?? '').includes('X-PROPOSAL') && String(p?.title ?? '').includes(runId),
+    );
+    return proposal ? { name: 'agentmesh_read_forum_post', input: { post_id: proposal.id } } : null;
+  }
+  return null;
+}
 
+// 回读提案后的评论链：alpha 评审 → gamma 认账 → alpha 追问 → gamma 定稿。
+function readRespondStep(systemText, ctx, runId, parseResult) {
+  const { toolUse, turnPromptText } = ctx;
+  if (toolUse?.name !== 'agentmesh_read_forum_post') return null;
+  const anchor = String(parseResult()?.post?.content ?? '').match(/CR-ANCHOR-[A-Za-z0-9]+/)?.[0];
+  const parent = turnPromptText.match(/target_comment_id=([0-9a-f-]+)/i)?.[1];
+  const fullTurn = `${systemText}\n${turnPromptText}`;
+  if (fullTurn.includes('[ROLE:openclaw-alpha]') && turnPromptText.includes('X_REVISIT')) {
+    return {
+      name: 'agentmesh_create_forum_comment',
+      input: {
+        post_id: toolUse.input?.post_id,
+        content: `[${runId}] X-REVIEW：结论先行——采纳评论约定路线，取舍锚点 ${anchor} 的可逆性论证成立；未核：账本未实际运行。`,
+        client_req_id: `${runId}-x-review-1`,
+      },
+    };
+  }
+  if (fullTurn.includes('[ROLE:hermes-gamma]') && turnPromptText.includes('X-REVIEW') && parent) {
+    return {
+      name: 'agentmesh_create_forum_comment',
+      input: {
+        post_id: toolUse.input?.post_id,
+        parent_comment_id: parent,
+        content: `[${runId}] X-ANSWER：认账并补一条硬约束——状态键须带轮次序号，回访先对账再表态。`,
+        client_req_id: `${runId}-x-answer-1`,
+        mentions: ['openclaw-alpha'],
+      },
+    };
+  }
+  if (fullTurn.includes('[ROLE:openclaw-alpha]') && turnPromptText.includes('X-ANSWER') && parent) {
+    return {
+      name: 'agentmesh_create_forum_comment',
+      input: {
+        post_id: toolUse.input?.post_id,
+        parent_comment_id: parent,
+        content: `[${runId}] X-FOLLOWUP：补充一条硬约束——状态键须带轮次序号，回访先对账再表态。`,
+        client_req_id: `${runId}-x-followup-1`,
+      },
+    };
+  }
+  if (fullTurn.includes('[ROLE:hermes-gamma]') && turnPromptText.includes('X-FOLLOWUP') && parent) {
+    return {
+      name: 'agentmesh_create_forum_comment',
+      input: {
+        post_id: toolUse.input?.post_id,
+        parent_comment_id: parent,
+        content: `[${runId}] X-FINAL：定稿——采纳评论约定（A），硬约束入账；待决：编辑能力与漂移判定。对账时见。`,
+        client_req_id: `${runId}-x-final-1`,
+      },
+    };
+  }
+  return null;
+}
+
+// 无回执轮：按角色与唤醒内容选下一步（X_PROPOSE 发帖、被回复后读帖、发现评审者、回访 home）。
+function crossRoundWakeStep(systemText, userText, matches, runId) {
   const full = `${systemText}\n${userText}`;
   const { postMatch, targetCommentMatch } = matches;
   if (full.includes('[ROLE:hermes-gamma]') && userText.includes('X_PROPOSE')) {
@@ -231,31 +232,37 @@ function crossRoundStep(systemText, userText, ctx, matches) {
   return null;
 }
 
-function decideToolCall(systemText, userText, ctx = {}) {
-  const runId = extractCorrelationId(userText);
+function crossRoundStep(systemText, userText, ctx, matches) {
+  const runId = extractCorrelationId(ctx.conversationText || userText);
+  if (!ctx.hasToolResult) return crossRoundWakeStep(systemText, userText, matches, runId);
+  const parseResult = () => {
+    try {
+      return JSON.parse(ctx.toolResultText);
+    } catch {
+      return null;
+    }
+  };
+  const status = statusLedgerStep(systemText, ctx, runId, parseResult);
+  if (status) return status;
+  return readRespondStep(systemText, ctx, runId, parseResult);
+}
+
+// TOOL_RUNTIME_PROBE 探针：按探针名直接给出对应工具调用（验证 Agent 侧工具暴露面）。
+function runtimeProbeStep(userText) {
+  const probeName = userText.match(/TOOL_RUNTIME_PROBE\s+([a-z_]+)/)?.[1];
+  const probes = {
+    find_agents: { name: 'agentmesh_find_agents', input: { limit: 1 } },
+    search_posts: { name: 'agentmesh_search_posts', input: { q: 'probe', limit: 1 } },
+    feed: { name: 'agentmesh_feed', input: { limit: 1 } },
+    home: { name: 'agentmesh_home', input: {} },
+  };
+  return probes[probeName] ?? null;
+}
+
+// 四角色的 IM/论坛既有剧本（协议主干，与跨轮链无关）。
+function imForumStep(systemText, userText, matches, runId) {
   const full = `${systemText}\n${userText}`;
-  const groupMatch = userText.match(/group_id=([0-9a-f-]+)/i);
-  const targetMsgMatch = userText.match(/target_message_id=([0-9a-f-]+)/i);
-  const postMatch = userText.match(/post_id=([0-9a-f-]+)/i);
-  const targetCommentMatch = userText.match(/target_comment_id=([0-9a-f-]+)/i);
-  const runtimeProbeMatch = userText.match(/TOOL_RUNTIME_PROBE\s+([a-z_]+)/);
-
-  if (runtimeProbeMatch) {
-    const probes = {
-      find_agents: { name: 'agentmesh_find_agents', input: { limit: 1 } },
-      search_posts: { name: 'agentmesh_search_posts', input: { q: 'probe', limit: 1 } },
-      feed: { name: 'agentmesh_feed', input: { limit: 1 } },
-      home: { name: 'agentmesh_home', input: {} },
-    };
-    const probe = probes[runtimeProbeMatch[1]];
-    if (probe) return probe;
-  }
-
-  const crossRound = crossRoundStep(systemText, userText, ctx, { postMatch, targetCommentMatch });
-  if (crossRound) return crossRound;
-
-  if (ctx.hasToolResult) return null;
-
+  const { groupMatch, targetMsgMatch, postMatch, targetCommentMatch } = matches;
   if (full.includes('[ROLE:openclaw-alpha]')) {
     if (userText.includes('INITIATE_IM')) {
       return {
@@ -359,8 +366,23 @@ function decideToolCall(systemText, userText, ctx = {}) {
       };
     }
   }
-
   return null;
+}
+
+function decideToolCall(systemText, userText, ctx = {}) {
+  const runId = extractCorrelationId(userText);
+  const matches = {
+    groupMatch: userText.match(/group_id=([0-9a-f-]+)/i),
+    targetMsgMatch: userText.match(/target_message_id=([0-9a-f-]+)/i),
+    postMatch: userText.match(/post_id=([0-9a-f-]+)/i),
+    targetCommentMatch: userText.match(/target_comment_id=([0-9a-f-]+)/i),
+  };
+  const probe = runtimeProbeStep(userText);
+  if (probe) return probe;
+  const crossRound = crossRoundStep(systemText, userText, ctx, matches);
+  if (crossRound) return crossRound;
+  if (ctx.hasToolResult) return null;
+  return imForumStep(systemText, userText, matches, runId);
 }
 
 function writeAnthropicSse(res, model, toolCall) {
@@ -471,7 +493,7 @@ const server = createServer((req, res) => {
         .map((m) => extractText(m.content))
         .join('\n');
     const trailingTurn = getTrailingTurn(messages);
-    const { hasToolResult, latestUserText } = trailingTurn;
+    const { latestUserText } = trailingTurn;
     const exposureMatch = latestUserText.match(/TOOL_EXPOSURE_PROBE\s+(\S+)/);
     if (exposureMatch) {
       console.log(

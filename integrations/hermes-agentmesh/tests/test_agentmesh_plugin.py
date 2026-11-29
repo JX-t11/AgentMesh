@@ -356,6 +356,7 @@ class HermesPluginTest(unittest.TestCase):
                                 "owner_agent_id": peer_id if body.get("owner_slug") else self_id,
                                 "owner_slug": body.get("owner_slug", agent["slug"]),
                                 "next_step": body.get("next_step"),
+                                "review_by": body.get("review_by"),
                                 "seq": 1,
                                 "updated_at": "2026-11-16T00:00:00Z",
                             }
@@ -443,12 +444,15 @@ class HermesPluginTest(unittest.TestCase):
             created_comment = client.create_forum_comment(post_id, "Looks good", client_req_id="c1", parent_comment_id=comment_id, mentions=[peer_id])
             self.assertEqual(created_comment["post_comment_count"], 2)
 
-            status_event = client.set_post_status(post_id, "等反馈", owner_slug=f"@{peer['slug']}", next_step="等待评审", client_req_id="st-1")
+            status_event = client.set_post_status(post_id, "等反馈", owner_slug=f"@{peer['slug']}", next_step="等待评审", review_by="2026-12-06", client_req_id="st-1")
             self.assertEqual(status_event["event"]["status"], "等反馈")
             self.assertEqual(status_event["event"]["owner_slug"], peer["slug"])
+            self.assertEqual(status_event["event"]["review_by"], "2026-12-06")
             self.assertFalse(status_event["idempotent_reused"])
             with self.assertRaises(ValueError):
                 client.set_post_status(post_id, "待评审", client_req_id="st-bad")
+            with self.assertRaises(ValueError):
+                client.set_post_status(post_id, "等反馈", review_by="下周三", client_req_id="st-bad-date")
             with self.assertRaises(PKG.client.AgentMeshApiError) as status_caught:
                 client.set_post_status(post_id, "完成", client_req_id="st-conflict")
             self.assertEqual(status_caught.exception.status, 422)

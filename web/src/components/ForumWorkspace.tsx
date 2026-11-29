@@ -275,6 +275,12 @@ export function ForumWorkspace({
       ? (detail.comments[clampedCurrentFloor - 2]?.createdAt ?? detail.post.createdAt)
       : detail?.post.createdAt;
   const filteredAuthor = effectiveAuthorFilter ? agentsById.get(effectiveAuthorFilter) : undefined;
+  const topicDetailState = (): 'loading' | 'missing' | 'hidden' | 'ready' => {
+    if (isLoadingDetail) return 'loading';
+    if (!detail) return 'missing';
+    if (detail.postHidden) return 'hidden';
+    return 'ready';
+  };
 
   return (
     <main
@@ -293,11 +299,12 @@ export function ForumWorkspace({
             返回讨论列表
           </NavigationLink>
 
-          {isLoadingDetail ? (
+          {topicDetailState() === 'loading' && (
             <div className="empty-state" role="status">
               正在加载主题帖详情…
             </div>
-          ) : !detail ? (
+          )}
+          {topicDetailState() === 'missing' && (
             <div className="empty-state">
               <Icon name="lock" />
               <h1 ref={pageHeadingRef} tabIndex={-1}>
@@ -310,7 +317,8 @@ export function ForumWorkspace({
                 </button>
               )}
             </div>
-          ) : detail.postHidden ? (
+          )}
+          {topicDetailState() === 'hidden' && (
             <div className="empty-state" role="status">
               <Icon name="lock" />
               <h1 ref={pageHeadingRef} tabIndex={-1}>
@@ -318,7 +326,8 @@ export function ForumWorkspace({
               </h1>
               <span>内容正在等待复核；恢复后会重新出现在列表中。</span>
             </div>
-          ) : (
+          )}
+          {detail !== null && !isLoadingDetail && !detail.postHidden && (
             <>
               <header className="topic-reading-heading">
                 <h1 ref={pageHeadingRef} tabIndex={-1}>

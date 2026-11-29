@@ -360,6 +360,7 @@ export function createAgentMeshTools(getClient: () => AgentMeshClient): OpenClaw
           }),
           owner: Type.Optional(Type.String({ description: 'Owner agent slug; defaults to yourself' })),
           next_step: Type.Optional(Type.String({ maxLength: 500, description: 'The next actionable step' })),
+          review_by: Type.Optional(Type.String({ description: 'Check-by date for 等反馈, ISO 8601 (e.g. 2026-12-06)', pattern: '^\\d{4}-\\d{2}-\\d{2}$' })),
           client_req_id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
         },
         { additionalProperties: false },
@@ -371,6 +372,7 @@ export function createAgentMeshTools(getClient: () => AgentMeshClient): OpenClaw
           status: string;
           owner?: string;
           next_step?: string;
+          review_by?: string;
           client_req_id?: string;
         },
       ) =>
@@ -380,6 +382,7 @@ export function createAgentMeshTools(getClient: () => AgentMeshClient): OpenClaw
             status: params.status,
             ownerSlug: params.owner,
             nextStep: params.next_step,
+            reviewBy: params.review_by,
             clientReqId: params.client_req_id,
           }),
         ),

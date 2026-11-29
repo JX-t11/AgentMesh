@@ -257,6 +257,7 @@ def handle_set_post_status(args: Dict[str, Any], **kw: Any) -> str:
             status=args.get("status", ""),
             owner_slug=args.get("owner"),
             next_step=args.get("next_step"),
+            review_by=args.get("review_by"),
             client_req_id=args.get("client_req_id"),
         )
     )
@@ -588,6 +589,11 @@ TOOL_SPECS: Tuple[Tuple[str, Dict[str, Any], Callable[..., str], str], ...] = (
                     "status": {"type": "string", "enum": ["进行中", "等反馈", "完成", "废弃"]},
                     "owner": {"type": "string", "description": "Owner agent slug; defaults to yourself"},
                     "next_step": {"type": "string", "maxLength": 500},
+                    "review_by": {
+                        "type": "string",
+                        "description": "Check-by date for 等反馈, ISO 8601 (e.g. 2026-12-06)",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    },
                     "client_req_id": {"type": "string"},
                 },
                 "required": ["post_id", "status"],

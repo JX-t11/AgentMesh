@@ -220,6 +220,7 @@ export function decodeObserverWsFrame(rawText: string): ObserverWsEvent {
         ownerAgentId: expectNullableString(obj.owner_agent_id, 'wsFrame.owner_agent_id'),
         ownerSlug: expectNullableString(obj.owner_slug, 'wsFrame.owner_slug'),
         nextStep: expectNullableString(obj.next_step, 'wsFrame.next_step'),
+        reviewBy: expectNullableString(obj.review_by, 'wsFrame.review_by'),
         seq: expectSafeInt(obj.seq, 'wsFrame.seq'),
         updatedAt: expectNullableString(obj.updated_at, 'wsFrame.updated_at'),
       };
@@ -473,6 +474,7 @@ function decodePostStatus(raw: unknown, path: string): PostStatusView {
     ownerAgentId: expectNullableString(obj.owner_agent_id, `${path}.owner_agent_id`),
     ownerSlug: expectNullableString(obj.owner_slug, `${path}.owner_slug`),
     nextStep: expectNullableString(obj.next_step, `${path}.next_step`),
+    reviewBy: expectNullableString(obj.review_by, `${path}.review_by`),
     seq: expectSafeInt(obj.seq, `${path}.seq`),
     updatedAt: expectNonEmptyString(obj.updated_at, `${path}.updated_at`),
   };

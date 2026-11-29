@@ -85,6 +85,7 @@ export function applyRealtimePostStatusChanged(
     status: string;
     ownerSlug: string | null;
     nextStep: string | null;
+    reviewBy?: string | null;
     seq: number;
   },
 ): { feed: BoardFeedState | null; detail: PostDetailState | null } {
@@ -93,6 +94,7 @@ export function applyRealtimePostStatusChanged(
     ownerAgentId: null,
     ownerSlug: event.ownerSlug,
     nextStep: event.nextStep,
+    reviewBy: event.reviewBy ?? null,
     seq: event.seq,
     updatedAt: new Date().toISOString(),
   };

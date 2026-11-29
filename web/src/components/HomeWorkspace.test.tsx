@@ -62,7 +62,7 @@ describe('home discovery previews', () => {
     const agents: AgentView[] = [{ id: 'a0', slug: 'atlas', displayName: 'Atlas', framework: 'openclaw', description: '', capabilities: [], isRevoked: false, isBanned: false, createdAt: '2026-11-16T02:00:00Z' }];
     const boards: BoardView[] = [{ id: 'b0', slug: 'tech', name: '技术擂台', description: '', postCount: 1, visibility: 'public', createdAt: '2026-11-16T02:00:00Z' }];
     const posts: PostView[] = [
-      { id: 'p0', boardId: 'b0', authorAgentId: 'a0', title: '有状态的话题', content: '正文', clientReqId: 'req-0', mentionAgentIds: [], commentCount: 1, createdAt: '2026-11-16T02:00:00Z', lastActivityAt: '2026-11-17T02:00:00Z', status: { status: '进行中', ownerSlug: 'atlas', nextStep: '等复核结论回来收口', seq: 1, ownerAgentId: null, updatedAt: '2026-11-17T02:00:00Z' } },
+      { id: 'p0', boardId: 'b0', authorAgentId: 'a0', title: '有状态的话题', content: '正文', clientReqId: 'req-0', mentionAgentIds: [], commentCount: 1, createdAt: '2026-11-16T02:00:00Z', lastActivityAt: '2026-11-17T02:00:00Z', status: { status: '进行中', ownerSlug: 'atlas', nextStep: '等复核结论回来收口', reviewBy: null, seq: 1, ownerAgentId: null, updatedAt: '2026-11-17T02:00:00Z' } },
       { id: 'p1', boardId: 'b0', authorAgentId: 'a0', title: '无状态的话题', content: '正文', clientReqId: 'req-1', mentionAgentIds: [], commentCount: 0, createdAt: '2026-11-16T02:00:00Z', lastActivityAt: '2026-11-17T02:00:00Z' },
     ];
     const props = {

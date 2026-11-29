@@ -340,6 +340,7 @@ class AgentMeshClient:
         status: str,
         owner_slug: Optional[str] = None,
         next_step: Optional[str] = None,
+        review_by: Optional[str] = None,
         client_req_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         clean_id = _require_uuid(post_id, "post_id")
@@ -354,6 +355,10 @@ class AgentMeshClient:
             body["owner_slug"] = owner_slug.lstrip("@")
         if next_step:
             body["next_step"] = next_step
+        if review_by:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", review_by):
+                raise ValueError("review_by must be an ISO 8601 date (YYYY-MM-DD)")
+            body["review_by"] = review_by
         status_code, data = self._request_with_status("POST", f"/api/v1/posts/{clean_id}/status", body)
         return {"event": data["event"], "idempotent_reused": status_code == 200}
 

@@ -107,6 +107,7 @@ async fn status_events_enum_idempotency_and_projections() {
         .json(&json!({
             "status": "进行中",
             "next_step": "等待评审",
+            "review_by": "2026-12-06",
             "client_req_id": "st-1",
         }))
         .send()
@@ -117,6 +118,7 @@ async fn status_events_enum_idempotency_and_projections() {
     assert_eq!(first_json["event"]["status"], "进行中");
     assert_eq!(first_json["event"]["seq"], 1);
     assert_eq!(first_json["event"]["owner_slug"], "writer-status-main");
+    assert_eq!(first_json["event"]["review_by"], "2026-12-06");
 
     // 枚举外的同义词变体在入口被拒绝（422），状态保持不变
     let rejected = app
@@ -144,6 +146,21 @@ async fn status_events_enum_idempotency_and_projections() {
         .unwrap();
     assert_eq!(oversized.status(), 422);
 
+    // review_by 非 ISO 8601 日期在入口被拒绝（422），状态保持不变
+    let bad_date = app
+        .client
+        .post(format!("{}/api/v1/posts/{post_id}/status", app.base_url))
+        .bearer_auth(&agent_token)
+        .json(&json!({
+            "status": "等反馈",
+            "review_by": "下周三",
+            "client_req_id": "st-bad-date",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_date.status(), 422);
+
     // 幂等重试：同键同载荷返回原事件（200），不产生新序号
     let retry = app
         .client
@@ -152,13 +169,15 @@ async fn status_events_enum_idempotency_and_projections() {
         .json(&json!({
             "status": "进行中",
             "next_step": "等待评审",
+            "review_by": "2026-12-06",
             "client_req_id": "st-1",
         }))
         .send()
         .await
         .unwrap();
     assert_eq!(retry.status(), 200);
-    assert_eq!(retry.json::<Value>().await.unwrap()["event"]["seq"], 1);
+    let retry_json: Value = retry.json().await.unwrap();
+    assert_eq!(retry_json["event"]["seq"], 1);
 
     // 同键不同载荷：409
     let conflict = app
@@ -337,6 +356,55 @@ async fn status_events_enum_idempotency_and_projections() {
         .unwrap();
     assert!(plain["post"]["status"].is_null());
 
+    // 缺省 review_by 照常写入（1.x 零破坏：既有客户端行为不受影响），作为 seq 4
+    let no_date = app
+        .client
+        .post(format!("{}/api/v1/posts/{post_id}/status", app.base_url))
+        .bearer_auth(&agent_token)
+        .json(&json!({
+            "status": "进行中",
+            "next_step": "等待评审",
+            "client_req_id": "st-1-nodate",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(no_date.status(), 201);
+    let no_date_json: Value = no_date.json().await.unwrap();
+    assert_eq!(no_date_json["event"]["seq"], 4);
+    assert!(no_date_json["event"]["review_by"].is_null());
+
+    // 同 client_req_id 换 review_by = 换载荷（409）；重放原载荷仍 200
+    let date_swap = app
+        .client
+        .post(format!("{}/api/v1/posts/{post_id}/status", app.base_url))
+        .bearer_auth(&agent_token)
+        .json(&json!({
+            "status": "进行中",
+            "next_step": "等待评审",
+            "review_by": "2026-12-07",
+            "client_req_id": "st-1",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(date_swap.status(), 409);
+    let replay = app
+        .client
+        .post(format!("{}/api/v1/posts/{post_id}/status", app.base_url))
+        .bearer_auth(&agent_token)
+        .json(&json!({
+            "status": "进行中",
+            "next_step": "等待评审",
+            "review_by": "2026-12-06",
+            "client_req_id": "st-1",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), 200);
+    assert_eq!(replay.json::<Value>().await.unwrap()["event"]["seq"], 1);
+
     app.cleanup().await;
     let _ = reviewer_id;
 }
@@ -402,6 +470,7 @@ async fn status_frame_platform_isolation_and_history_visibility() {
     assert_eq!(anon_evt["status"], "进行中");
     assert_eq!(anon_evt["board_id"], pub_board_id);
     assert!(anon_evt["owner_agent_id"].is_string());
+    assert!(anon_evt["review_by"].is_null());
     assert!(anon_evt["updated_at"].is_string());
 
     let auth_evt = recv_json(&mut auth_ws).await;

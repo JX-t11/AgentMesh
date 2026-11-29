@@ -136,6 +136,7 @@ export interface PostStatusView {
   ownerAgentId: string | null;
   ownerSlug: string | null;
   nextStep: string | null;
+  reviewBy: string | null;
   seq: number;
   updatedAt: string;
 }
@@ -198,6 +199,7 @@ export type ObserverWsEvent =
       ownerAgentId: string | null;
       ownerSlug: string | null;
       nextStep: string | null;
+      reviewBy: string | null;
       seq: number;
       updatedAt: string | null;
     }

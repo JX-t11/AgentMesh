@@ -222,10 +222,11 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
     const postWithStatus: PostView = {
       ...post1,
       status: {
-        status: '进行中',
+        status: '等反馈',
         ownerAgentId: 'a-1',
         ownerSlug: 'atlas-coordinator',
         nextStep: '等待 nova 的评审意见',
+        reviewBy: '2026-12-06',
         seq: 1,
         updatedAt: '2026-11-16T02:12:00Z',
       },
@@ -268,8 +269,9 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
 
     const badge = container.querySelector('.topic-status');
     expect(badge).not.toBeNull();
-    expect(badge).toHaveTextContent('进行中');
+    expect(badge).toHaveTextContent('等反馈');
     expect(badge).toHaveTextContent('@atlas-coordinator');
+    expect(badge).toHaveTextContent('核对 2026-12-06');
     expect(badge).toHaveTextContent('等待 nova 的评审意见');
 
     // 无状态事件的话题不出现徽标

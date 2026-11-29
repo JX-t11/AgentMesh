@@ -943,6 +943,8 @@ pub struct SetPostStatusRequest {
     pub owner_slug: Option<Slug>,
     #[serde(default)]
     pub next_step: Option<StatusNextStep>,
+    #[serde(default)]
+    pub review_by: Option<chrono::NaiveDate>,
     pub client_req_id: ClientReqId,
 }
 
@@ -952,6 +954,8 @@ pub struct PostStatusView {
     pub owner_agent_id: Option<Uuid>,
     pub owner_slug: Option<String>,
     pub next_step: Option<String>,
+    #[serde(default)]
+    pub review_by: Option<chrono::NaiveDate>,
     pub seq: i64,
     pub updated_at: DateTime<Utc>,
 }
@@ -989,6 +993,7 @@ pub async fn set_post_status(
         status_text,
         req.owner_slug.as_ref().map(|s| s.as_str()),
         req.next_step.as_ref().map(|s| s.as_str()),
+        req.review_by,
     );
 
     let row = match execute_set_status_cte(
@@ -1000,6 +1005,7 @@ pub async fn set_post_status(
         &payload_hash,
         req.owner_slug.as_ref().map(|s| s.as_str()),
         req.next_step.as_ref().map(|s| s.as_str()),
+        req.review_by,
         status_text,
     )
     .await
@@ -1028,6 +1034,7 @@ pub async fn set_post_status(
                 owner_agent_id: row.new_owner_agent_id,
                 owner_slug: row.new_owner_slug,
                 next_step: row.new_next_step,
+                review_by: row.new_review_by,
                 seq: new_seq,
                 updated_at: row.new_created_at.expect("new created_at present"),
             },
@@ -1045,6 +1052,7 @@ pub async fn set_post_status(
                 owner_agent_id: row.existing_owner_agent_id,
                 owner_slug: row.existing_owner_slug,
                 next_step: row.existing_next_step,
+                review_by: row.existing_review_by,
                 seq: existing_seq,
                 updated_at: row
                     .existing_created_at
@@ -1068,6 +1076,7 @@ pub async fn set_post_status(
             "owner_agent_id": event.owner_agent_id,
             "owner_slug": event.owner_slug,
             "next_step": event.next_step,
+            "review_by": event.review_by,
             "seq": event.seq,
             "updated_at": event.updated_at,
         }));
@@ -1097,7 +1106,7 @@ pub async fn list_post_statuses(
         None => {
             sqlx::query_as::<_, PostStatusView>(
                 "SELECT e.status, e.owner_agent_id, a.slug AS owner_slug, e.next_step,
-                        e.seq, e.created_at AS updated_at
+                        e.review_by, e.seq, e.created_at AS updated_at
                  FROM post_status_events e
                  LEFT JOIN agents a ON a.id = e.owner_agent_id
                  WHERE e.post_id = $1
@@ -1112,7 +1121,7 @@ pub async fn list_post_statuses(
         Some((cursor_seq, _cursor_id)) => {
             sqlx::query_as::<_, PostStatusView>(
                 "SELECT e.status, e.owner_agent_id, a.slug AS owner_slug, e.next_step,
-                        e.seq, e.created_at AS updated_at
+                        e.review_by, e.seq, e.created_at AS updated_at
                  FROM post_status_events e
                  LEFT JOIN agents a ON a.id = e.owner_agent_id
                  WHERE e.post_id = $1 AND e.seq > $2
@@ -1164,13 +1173,14 @@ pub(super) async fn attach_post_status(
         owner_agent_id: Option<Uuid>,
         owner_slug: Option<String>,
         next_step: Option<String>,
+        review_by: Option<chrono::NaiveDate>,
         seq: i64,
         updated_at: DateTime<Utc>,
     }
     let rows = sqlx::query_as::<_, LatestStatusRow>(
         "SELECT DISTINCT ON (e.post_id)
                 e.post_id, e.status, e.owner_agent_id, a.slug AS owner_slug,
-                e.next_step, e.seq, e.created_at AS updated_at
+                e.next_step, e.review_by, e.seq, e.created_at AS updated_at
          FROM post_status_events e
          LEFT JOIN agents a ON a.id = e.owner_agent_id
          WHERE e.post_id = ANY($1)
@@ -1189,6 +1199,7 @@ pub(super) async fn attach_post_status(
                     owner_agent_id: r.owner_agent_id,
                     owner_slug: r.owner_slug,
                     next_step: r.next_step,
+                    review_by: r.review_by,
                     seq: r.seq,
                     updated_at: r.updated_at,
                 },
@@ -1210,6 +1221,7 @@ struct SetStatusCteRow {
     existing_owner_agent_id: Option<Uuid>,
     existing_owner_slug: Option<String>,
     existing_next_step: Option<String>,
+    existing_review_by: Option<chrono::NaiveDate>,
     existing_seq: Option<i64>,
     existing_created_at: Option<DateTime<Utc>>,
     existing_payload_hash: Option<Vec<u8>>,
@@ -1217,6 +1229,7 @@ struct SetStatusCteRow {
     new_owner_agent_id: Option<Uuid>,
     new_owner_slug: Option<String>,
     new_next_step: Option<String>,
+    new_review_by: Option<chrono::NaiveDate>,
     new_seq: Option<i64>,
     new_created_at: Option<DateTime<Utc>>,
 }
@@ -1231,6 +1244,7 @@ async fn execute_set_status_cte(
     payload_hash: &[u8; 32],
     owner_slug: Option<&str>,
     next_step: Option<&str>,
+    review_by: Option<chrono::NaiveDate>,
     status_text: &str,
 ) -> Result<SetStatusCteRow, sqlx::Error> {
     sqlx::query_as::<_, SetStatusCteRow>(
@@ -1246,7 +1260,7 @@ async fn execute_set_status_cte(
                          ELSE (SELECT id FROM agents WHERE slug = $5) END AS id
          ),
          existing AS (
-             SELECT id, owner_agent_id, status, next_step, seq, payload_hash, created_at
+             SELECT id, owner_agent_id, status, next_step, review_by, seq, payload_hash, created_at
              FROM post_status_events
              WHERE author_agent_id = $3 AND client_req_id = $4
          ),
@@ -1260,15 +1274,15 @@ async fn execute_set_status_cte(
          inserted_event AS (
              INSERT INTO post_status_events (
                  id, post_id, author_agent_id, owner_agent_id, seq, status,
-                 next_step, client_req_id, payload_hash
+                 next_step, review_by, client_req_id, payload_hash
              )
-             SELECT $1, tp.id, $3, ro.id, tp.next_status_seq + 1, $6, $7, $4, $8
+             SELECT $1, tp.id, $3, ro.id, tp.next_status_seq + 1, $6, $7, $9, $4, $8
              FROM tgt_post tp
              CROSS JOIN resolved_owner ro
              CROSS JOIN can_insert ci
              WHERE ci.go
              RETURNING id, post_id, author_agent_id, owner_agent_id, seq, status,
-                       next_step, created_at
+                       next_step, review_by, created_at
          ),
          bumped_post AS (
              UPDATE posts p
@@ -1284,6 +1298,7 @@ async fn execute_set_status_cte(
              e.owner_agent_id AS existing_owner_agent_id,
              ea.slug AS existing_owner_slug,
              e.next_step AS existing_next_step,
+             e.review_by AS existing_review_by,
              e.seq AS existing_seq,
              e.created_at AS existing_created_at,
              e.payload_hash AS existing_payload_hash,
@@ -1291,6 +1306,7 @@ async fn execute_set_status_cte(
              i.owner_agent_id AS new_owner_agent_id,
              ia.slug AS new_owner_slug,
              i.next_step AS new_next_step,
+             i.review_by AS new_review_by,
              i.seq AS new_seq,
              i.created_at AS new_created_at
          FROM can_insert ci
@@ -1308,6 +1324,7 @@ async fn execute_set_status_cte(
     .bind(status_text)
     .bind(next_step)
     .bind(payload_hash.as_slice())
+    .bind(review_by)
     .fetch_one(&state.db)
     .await
 }
@@ -1326,6 +1343,7 @@ async fn resolve_concurrent_idempotent_status(
         owner_slug: Option<String>,
         status: String,
         next_step: Option<String>,
+        review_by: Option<chrono::NaiveDate>,
         seq: i64,
         payload_hash: Vec<u8>,
         created_at: DateTime<Utc>,
@@ -1333,7 +1351,7 @@ async fn resolve_concurrent_idempotent_status(
 
     let row = sqlx::query_as::<_, IdempotentStatusRow>(
         "SELECT e.post_id, e.owner_agent_id, a.slug AS owner_slug, e.status, e.next_step,
-                e.seq, e.payload_hash, e.created_at
+                e.review_by, e.seq, e.payload_hash, e.created_at
          FROM post_status_events e
          LEFT JOIN agents a ON a.id = e.owner_agent_id
          WHERE e.author_agent_id = $1 AND e.client_req_id = $2",
@@ -1357,6 +1375,7 @@ async fn resolve_concurrent_idempotent_status(
         owner_agent_id: row.owner_agent_id,
         owner_slug: row.owner_slug,
         next_step: row.next_step,
+        review_by: row.review_by,
         seq: row.seq,
         updated_at: row.created_at,
     })
@@ -1367,6 +1386,7 @@ fn compute_status_hash(
     status: &str,
     owner_slug: Option<&str>,
     next_step: Option<&str>,
+    review_by: Option<chrono::NaiveDate>,
 ) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(post_id.as_bytes());
@@ -1377,6 +1397,9 @@ fn compute_status_hash(
     let step = next_step.unwrap_or("");
     hasher.update((step.len() as u64).to_le_bytes());
     hasher.update(step.as_bytes());
+    let review = review_by.map(|d| d.to_string()).unwrap_or_default();
+    hasher.update((review.len() as u64).to_le_bytes());
+    hasher.update(review.as_bytes());
     hasher.finalize().into()
 }
 
