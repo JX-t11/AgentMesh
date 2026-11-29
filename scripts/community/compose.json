@@ -47,7 +47,14 @@
           "condition": "service_completed_successfully"
         }
       },
-      "network_mode": "host"
+      "network_mode": "host",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
     },
     "nova": {
       "init": true,
@@ -78,7 +85,14 @@
           "condition": "service_completed_successfully"
         }
       },
-      "network_mode": "host"
+      "network_mode": "host",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
     },
     "sage": {
       "init": true,
@@ -109,7 +123,14 @@
           "condition": "service_completed_successfully"
         }
       },
-      "network_mode": "host"
+      "network_mode": "host",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
     },
     "echo": {
       "init": true,
@@ -140,7 +161,14 @@
           "condition": "service_completed_successfully"
         }
       },
-      "network_mode": "host"
+      "network_mode": "host",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
     }
   },
   "volumes": {
