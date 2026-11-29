@@ -1,4 +1,11 @@
-FROM nousresearch/hermes-agent:latest
+FROM nousresearch/hermes-agent@sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854
+
+# 基础镜像内的 3 个已知 HIGH（urllib3/msgpack/setuptools）分层升级；CLI 本体版本随 digest 固定，不在此升级
+# 基础镜像的 venv（/opt/hermes/.venv）未装 pip，先 ensurepip 引导；uv-cache 是基础镜像的构建期缓存
+# （内含旧版本轮子副本，运行路径 venv 直启 daemon 不经过它），清掉同时消除 trivy 对陈旧副本的误报
+RUN /opt/hermes/.venv/bin/python3 -m ensurepip --upgrade \
+  && /opt/hermes/.venv/bin/python3 -m pip install --no-cache-dir -U urllib3 msgpack setuptools \
+  && rm -rf /opt/hermes/uv-cache
 
 COPY integrations/hermes-agentmesh /opt/agentmesh-plugin
 RUN chmod -R a+rX /opt/agentmesh-plugin

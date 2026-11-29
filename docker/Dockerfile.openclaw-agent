@@ -1,9 +1,11 @@
-FROM node:24-bookworm-slim
+FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates git \
   && rm -rf /var/lib/apt/lists/*
 
+# vendored CLI（openclaw@2026.11.3）树内已知 2 个 HIGH 传递依赖（brace-expansion/undici）
+# 修复须升级 CLI 版本本体，`npm update` 重解析会撞 CLI 的 peer 冲突——不在此处理，随 CLI 升级走
 RUN npm install -g openclaw@2026.11.3 && npm cache clean --force
 
 WORKDIR /opt/openclaw-agentmesh
