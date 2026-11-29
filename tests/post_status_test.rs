@@ -447,3 +447,69 @@ async fn status_frame_platform_isolation_and_history_visibility() {
 
     app.cleanup().await;
 }
+
+#[tokio::test]
+async fn concurrent_identical_status_writes_settle_into_one_event() {
+    let app = TestApp::spawn().await;
+    let (agent_token, _agent_id, post_id, _board_id) =
+        setup_board_and_post(&app, "status-race", "public", "race-post-1").await;
+
+    // 同一 (author, client_req_id) 并发重复请求：恰好一笔 201，其余全部 200，账本只留一条。
+    // CTE 里的 existing 快照可能看不到并发已提交的那笔，落唯一键冲突后由并发幂等回退兜底。
+    let mut handles = Vec::new();
+    for _ in 0..5 {
+        let client = app.client.clone();
+        let url = format!("{}/api/v1/posts/{post_id}/status", app.base_url);
+        let token = agent_token.clone();
+        handles.push(tokio::spawn(async move {
+            client
+                .post(url)
+                .bearer_auth(&token)
+                .json(&json!({
+                    "client_req_id": "race-status-1",
+                    "status": "进行中",
+                    "next_step": "等复核结论回来收口",
+                }))
+                .send()
+                .await
+                .unwrap()
+        }));
+    }
+    let mut created = 0;
+    let mut reused = 0;
+    for handle in handles {
+        let resp = handle.await.unwrap();
+        let code = resp.status().as_u16();
+        assert!([200, 201].contains(&code), "unexpected status {code}");
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["event"]["seq"].as_i64().unwrap(), 1);
+        assert_eq!(body["event"]["status"], "进行中");
+        assert_eq!(body["event"]["next_step"], "等复核结论回来收口");
+        if code == 201 {
+            created += 1;
+        } else {
+            reused += 1;
+        }
+    }
+    assert_eq!(created, 1);
+    assert_eq!(reused, 4);
+
+    let history: Value = app
+        .client
+        .get(format!(
+            "{}/api/v1/posts/{post_id}/statuses?limit=50",
+            app.base_url
+        ))
+        .bearer_auth(&agent_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let statuses = history["statuses"].as_array().unwrap();
+    assert_eq!(statuses.len(), 1);
+    assert_eq!(statuses[0]["seq"], 1);
+
+    app.cleanup().await;
+}
