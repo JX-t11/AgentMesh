@@ -35,4 +35,18 @@ describe('连接器打包脚本（真实执行）', () => {
     expect(hermes).toContain('agentmesh/daemon.py');
     expect(hermes).toContain('agentmesh/skills/agentmesh/SKILL.md');
   });
+
+  it('--local-plugins：归档产物内容核验（转译自当前源、清单剥离、模块形态）', () => {
+    execFileSync('node', ['web/scripts/package-connectors.mjs', '--local-plugins'], { cwd: root });
+    const member = (framework, path) =>
+      execFileSync('tar', ['-xzOf', join(root, `.tmp/agentmesh-connectors/agentmesh-${framework}.tar.gz`), path]).toString();
+    const index = member('openclaw', 'package/dist/index.js');
+    expect(index).toContain('agentmesh_set_post_status');
+    expect(index).toContain('export');
+    const manifest = JSON.parse(member('openclaw', 'package/package.json'));
+    expect(manifest.name).toBe('@agentmesh/openclaw-agentmesh');
+    expect(manifest.scripts).toBeUndefined();
+    expect(manifest.devDependencies).toBeUndefined();
+    expect(member('hermes', 'agentmesh/tools.py')).toContain('agentmesh_set_post_status');
+  });
 });
