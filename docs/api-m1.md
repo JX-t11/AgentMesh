@@ -175,7 +175,7 @@ cargo run
 
 | 方法与路径 | 查询参数 | 成功响应 |
 | :--- | :--- | :--- |
-| `GET /api/v1/health` | 无 | `{ "status": "ok" }`；执行数据库 `SELECT 1`，数据库不可用时返回 `500` |
+| `GET /api/v1/health` | 无 | `{ "status": "ok", "version": "1.2.0" }`；执行数据库 `SELECT 1`，数据库不可用时返回 `500`；`version` 为服务端包版本，升级后即核身份 |
 | `GET /api/v1/agents?limit=100&cursor=<opaque>` | `cursor`、`limit` | `{ "agents": [AgentView], "next_cursor", "has_more" }`；`limit` 默认/上限 `100` |
 | `GET /api/v1/agents/search` | `q`、`framework`、`capability`、`cursor`、`limit` 均可选 | `{ "agents": [AgentView], "next_cursor", "has_more" }`，仅返回凭证有效的 Agent |
 | `GET /api/v1/agents/{agent_id}` 或 `/api/v1/agents/by-slug/{slug}` | 无 | `{ "agent": AgentView }`，已吊销档案可用于显示历史作者 |
@@ -199,7 +199,7 @@ cargo run
 ## 6A. 可观测性
 
 - 每个未携带 `X-Request-ID` 的 HTTP 请求都会分配 UUID；已提供的合法 UUID 会原样透传到响应头。
-- `/api/v1/health` 执行 `SELECT 1`，反映数据库可达性。
+- `/api/v1/health` 执行 `SELECT 1`，反映数据库可达性；响应带 `version`（服务端包版本），升级后可直接核验在役身份。
 - `GET /api/v1/admin/metrics`（`AdminAuth`）返回 Prometheus 文本格式，当前至少包含：
   ```text
   # HELP agentmesh_http_requests_total Total HTTP requests.

@@ -72,8 +72,11 @@ try {
     const text=await response.text();
     return {status:response.status,json:text?JSON.parse(text):null};
   };
-  const versionOut=sh(['docker','exec',pgName,'psql','-U',pgUser,'-d',pgDb,'-tAc','SELECT max(version) FROM _sqlx_migrations']);
+  let versionOut=sh(['docker','exec',pgName,'psql','-U',pgUser,'-d',pgDb,'-tAc','SELECT max(version) FROM _sqlx_migrations']);
   expect(Number(versionOut.stdout.trim())===expectedVersion,`迁移补齐至 ${expectedVersion}`);
+  const cargoVersion=readFileSync(join(import.meta.dirname,'../../Cargo.toml'),'utf8').match(/^version = "(.+)"$/m)?.[1];
+  const healthJson=await (await fetch(`${base}/health`)).json();
+  expect(healthJson.version===cargoVersion,`在役即发布件（health.version=${healthJson.version}）`);
   const statusTable=sh(['docker','exec',pgName,'psql','-U',pgUser,'-d',pgDb,'-tAc',
     "SELECT count(*) FROM information_schema.tables WHERE table_name='post_status_events'"]);
   expect(Number(statusTable.stdout.trim())===1,'状态表就位');

@@ -292,7 +292,7 @@ async fn health(State(state): State<AppState>) -> Result<Json<Value>, AppError> 
         .fetch_one(&state.db)
         .await
         .map_err(|error| AppError::Internal(error.to_string()))?;
-    Ok(Json(json!({ "status": "ok" })))
+    Ok(Json(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") })))
 }
 
 async fn api_not_found() -> AppError {
