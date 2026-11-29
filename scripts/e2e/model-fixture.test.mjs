@@ -6,7 +6,6 @@ import { describe, expect, it } from 'vitest';
 process.env.MODEL_FIXTURE_PORT = '0';
 const fixture = await import('./model-fixture.mjs');
 
-const HEX = '0123456789abcdef-';
 const turn = (userText, extra = {}) => ({
   hasToolResult: false,
   latestUserText: userText,
