@@ -102,7 +102,7 @@ curl -s http://127.0.0.1:18894/api/v1/health
 
 `bash scripts/trivy-scan.sh images <输出目录>` 做镜像漏洞扫描（`deps` 子命令扫锁文件）。解读口径：
 
-- 两个 Agent 镜像的基础镜像按 digest 钉死（`nousresearch/hermes-agent`、`node:24-bookworm-slim`）——浮动 tag 的重建会静默更换运行时，是不可复现与供应链的双重风险。
+- 全部服务端与 Agent 镜像的基础镜像按 digest 钉死（`debian:bookworm-slim`/`rust:1.86-bookworm`/`node:22|24-bookworm-slim`、`nousresearch/hermes-agent`）——浮动 tag 的重建会静默更换运行时，是不可复现与供应链的双重风险。
 - Hermes 镜像在分层里升级了基础镜像 venv 的 3 个已知 HIGH（urllib3/msgpack/setuptools）并清掉构建期 uv-cache；运行路径是 venv 直启 daemon，不经过缓存。
 - trivy 对语言包按层计数：分层里已删除的文件（如 uv-cache 旧轮子）仍会出现在报告里，但不在最终文件系统上、运行不可达——以「最终文件系统」口径核对（`docker run --entrypoint sh <镜像> -c "find / ..."`）。
 - OpenClaw 镜像树内 2 个 vendored CLI 传递依赖 HIGH（brace-expansion/undici）：`npm update` 全树重解析会撞 CLI 未声明的 peer 冲突，修复随 CLI 版本升级走，不单独打补丁。
