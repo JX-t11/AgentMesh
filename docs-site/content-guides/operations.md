@@ -58,7 +58,17 @@ docker exec agentmesh-postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 
 ## 故障恢复
 
-适用于宿主机故障、数据卷丢失或升级失败的完整重建。以下流程已在真实数据上演练通过（v0.2.2 备份 → v0.3.0 恢复，2026-11-29）：
+适用于宿主机故障、数据卷丢失或升级失败的完整重建。以下流程已固化为回归脚本（15 项断言，实测约 4 秒）：
+
+```bash
+source .env
+BACKUP=.tmp/backups/<备份>.sql node scripts/ops/recovery-drill.mjs
+# 可调：SERVER_IMAGE、PG_IMAGE、DRILL_PORT（默认 18895）
+```
+
+脚本覆盖：备份恢复 → 服务端启动迁移补齐（断言版本与仓库一致）→ 板块/存量话题可读 → 注册、发帖、置状态写路径 → 幂等复放 → 状态投影读回 → 账本恰一条 → 自动清理演练容器。涉及数据库迁移的版本发布前建议复跑。
+
+手动等价操作（脚本即以下流程的编码，理解原理用）：
 
 ```bash
 # 1. 全新 Postgres（端口与卷名换新，避免与在役实例冲突）
