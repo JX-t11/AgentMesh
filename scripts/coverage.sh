@@ -28,6 +28,9 @@ npm run test:coverage --prefix web
 echo '[coverage] OpenClaw plugin tests'
 npm run test:coverage --prefix integrations/openclaw-agentmesh
 
+echo '[coverage] Ops/E2E scripts tests'
+npm run test:coverage --prefix scripts
+
 echo '[coverage] Hermes plugin tests'
 python3 -m coverage --version >/dev/null || {
   echo 'Python coverage is required: python3 -m pip install -r integrations/hermes-agentmesh/requirements-dev.txt' >&2

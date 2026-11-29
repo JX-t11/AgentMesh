@@ -53,7 +53,7 @@ git -C "$scan_dir/checkout" checkout --quiet --detach "$target"
 
 # JS 覆盖率（web + OpenClaw 插件）喂给 Qualor：SF 路径从项目根重映射为仓库相对路径，与快照树对齐。
 # 覆盖率产自工作树、快照扫已提交状态——premerge 纪律即先提交再扫，两者一致；未提交期数字仅供警示级参考。
-echo '[premerge] 生成 JS 覆盖率（web + OpenClaw 插件）'
+echo '[premerge] 生成 JS 覆盖率（web + OpenClaw 插件 + ops/e2e 脚本）'
 npm run test:coverage --prefix web >/dev/null 2>&1 || echo 'web 覆盖率生成失败，继续无覆盖扫描' >&2
 npm run test:coverage --prefix integrations/openclaw-agentmesh >/dev/null 2>&1 || echo '插件覆盖率生成失败，继续无覆盖扫描' >&2
 coverage_args=()
@@ -68,6 +68,15 @@ if [[ -f integrations/openclaw-agentmesh/coverage/lcov.info ]]; then
   coverage_args+=(--mount "type=bind,src=$scan_dir/openclaw.lcov,dst=/pilot/coverage/openclaw.lcov,readonly")
   cov_flags+=(--coverage /pilot/coverage/openclaw.lcov)
 fi
+# scripts/ 测试面：测试失败即阻断（CI 之外唯一防线）；依赖未装则跳过覆盖率不阻断
+if [[ -d scripts/node_modules ]]; then
+  npm run test:coverage --prefix scripts >/dev/null || { echo 'scripts 测试失败' >&2; exit 1; }
+fi
+if [[ -f scripts/coverage/lcov.info ]]; then
+  sed 's|^SF:e2e/|SF:scripts/e2e/|; s|^SF:ops/|SF:scripts/ops/|' scripts/coverage/lcov.info > "$scan_dir/scripts.lcov"
+  coverage_args+=(--mount "type=bind,src=$scan_dir/scripts.lcov,dst=/pilot/coverage/scripts.lcov,readonly")
+  cov_flags+=(--coverage /pilot/coverage/scripts.lcov)
+fi
 echo "coverage 文件：${#cov_flags[@]} 个"
 
 cat > "$scan_dir/qualor.yml" <<'YAML'
@@ -80,6 +89,11 @@ sources:
     - docs-site/src/**
     - docs-site/scripts/**
     - scripts/**
+  exclude:
+    - '**/*.test.mjs'
+    - '**/*.test.ts'
+    - '**/*.test.tsx'
+    - '**/*.spec.mjs'
 languages: [javascript, typescript]
 analyzers:
   eslint: { enabled: false }

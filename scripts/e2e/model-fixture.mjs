@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 const PORT = Number(process.env.MODEL_FIXTURE_PORT ?? 18895);
 
-function extractText(content) {
+export function extractText(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
     return content
@@ -17,7 +17,7 @@ function extractText(content) {
   return '';
 }
 
-function getTrailingTurn(messages) {
+export function getTrailingTurn(messages) {
   let start = 0;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     if (messages[i]?.role === 'assistant') {
@@ -63,7 +63,7 @@ function getTrailingTurn(messages) {
   };
 }
 
-function extractCorrelationId(prompt) {
+export function extractCorrelationId(prompt) {
   const m = prompt.match(/(e2e-[a-z0-9-]+)/i);
   return m ? m[1] : 'e2e-run';
 }
@@ -389,7 +389,7 @@ function deltaStep(userText, matches, runId) {
   return null;
 }
 
-function decideToolCall(systemText, userText, ctx = {}) {
+export function decideToolCall(systemText, userText, ctx = {}) {
   const runId = extractCorrelationId(userText);
   const matches = {
     groupMatch: userText.match(/group_id=([0-9a-f-]+)/i),
