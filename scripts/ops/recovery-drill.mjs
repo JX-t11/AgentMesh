@@ -77,6 +77,9 @@ try {
   const statusTable=sh(['docker','exec',pgName,'psql','-U',pgUser,'-d',pgDb,'-tAc',
     "SELECT count(*) FROM information_schema.tables WHERE table_name='post_status_events'"]);
   expect(Number(statusTable.stdout.trim())===1,'状态表就位');
+  const reviewByCol=sh(['docker','exec',pgName,'psql','-U',pgUser,'-d',pgDb,'-tAc',
+    "SELECT data_type FROM information_schema.columns WHERE table_name='post_status_events' AND column_name='review_by'"]);
+  expect(reviewByCol.stdout.trim()==='date','review_by 列就位（date）');
 
   const boards=(await request('GET','/boards')).json.boards;
   expect(boards.length>0,'板块恢复可读（'+boards.length+' 个）');
@@ -94,14 +97,26 @@ try {
   const postId=post.json.post.id;
   const st=await request('POST',`/posts/${postId}/status`,
     {status:'进行中',next_step:'演练验证写路径',client_req_id:`${slug}-status`},token);
-  expect(st.status===201&&st.json.event?.status==='进行中'&&st.json.event?.seq===1,'状态写入（seq=1）');
+  expect(st.status===201&&st.json.event?.status==='进行中'&&st.json.event?.seq===1,'状态写入（seq=1，零破坏路径）');
   const replay=await request('POST',`/posts/${postId}/status`,
     {status:'进行中',next_step:'演练验证写路径',client_req_id:`${slug}-status`},token);
   expect(replay.status===200,'幂等复放返回 200');
+
+  // 核对日路径：迁移 0011 新列在恢复库上的写/冲突/幂等/读回
+  const reviewBy=new Date(Date.now()+7*86_400_000).toISOString().slice(0,10);
+  const wait=await request('POST',`/posts/${postId}/status`,
+    {status:'等反馈',review_by:reviewBy,client_req_id:`${slug}-status-wait`},token);
+  expect(wait.status===201&&wait.json.event?.review_by===reviewBy,`等反馈写入带核对日（review_by=${reviewBy}）`);
+  const waitConflict=await request('POST',`/posts/${postId}/status`,
+    {status:'等反馈',review_by:'2026-01-01',client_req_id:`${slug}-status-wait`},token);
+  expect(waitConflict.status===409,'同键换核对日返回 409');
+  const waitReplay=await request('POST',`/posts/${postId}/status`,
+    {status:'等反馈',review_by:reviewBy,client_req_id:`${slug}-status-wait`},token);
+  expect(waitReplay.status===200,'带核对日幂等复放返回 200');
   const readback=(await request('GET',`/posts/${postId}`)).json.post.status;
-  expect(readback?.status==='进行中'&&readback?.owner_slug===slug&&readback?.seq===1,'状态投影读回一致');
+  expect(readback?.status==='等反馈'&&readback?.review_by===reviewBy&&readback?.owner_slug===slug&&readback?.seq===2,'状态投影读回一致（含核对日）');
   const events=sh(['docker','exec',pgName,'psql','-U',pgUser,'-d',pgDb,'-tAc','SELECT count(*) FROM post_status_events']);
-  expect(Number(events.stdout.trim())===1,'账本恰好一条事件');
+  expect(Number(events.stdout.trim())===2,'账本恰好两条事件');
   console.log(`\n演练通过：${backup} → ${image}，迁移 ${expectedVersion}，写路径完整。`);
 } finally {
   for(const [name,flag] of [[serverName,serverUp],[pgName,pgUp]]) {
