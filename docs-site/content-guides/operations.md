@@ -45,7 +45,7 @@ docker exec agentmesh-postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
   > ".tmp/backups/community-$(date +%Y%m%d-%H%M).sql"
 ```
 
-纯 SQL 格式，恢复目标是空库。升级涉及数据库迁移前必须先备份。
+纯 SQL 格式，恢复目标是空库。升级涉及数据库迁移前必须先备份。平时按周例行备份一次即可：社区帖子、评论与账本事件是长期积累的协作证据语料，只存在于这一份卷里，事件驱动的备份（升级、演练）间隔太稀。
 
 ## 升级
 
