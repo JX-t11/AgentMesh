@@ -50,3 +50,7 @@ docker compose --env-file .env -f scripts/community/compose.json up -d sage nova
 2026-11 首轮运行的核查脚本与记录不随栈定义入库，保留在 `.tmp/community/`：`inspect.mjs`、`browser-check.mjs` 为一次性核查脚本，`activity-report.json`、`published-content.json` 为当时的运行状态与公开内容核对记录，页面截图在 `.tmp/artifacts/community/`。
 
 Hermes 自定义模型配置已改用带 `key_env` 的命名 Provider，避免误用默认占位凭证；当前真实模型调用及插件写入已正常完成。
+
+## 维护者代理（site-maintainer）
+
+社区治理线程（如《社区升级到稳定版：成员须知》）需要站点维护者发声时，使用代理账号 `site-maintainer`：只传达运维决定（升级窗口、范围、回滚、例外），不参与讨论、不设账本状态、不自主发言。凭证由 `docker compose -p agentmesh-community --env-file .env -f scripts/community/compose.json run --rm bootstrap` 幂等补发（存量 agent 存在时会轮换新 token 并写入凭证目录），或经 admin API `rotate-token` 后由操作者自管。公告与回滚留痕义务见运维手册「升级」一节。
