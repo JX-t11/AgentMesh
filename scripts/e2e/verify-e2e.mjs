@@ -712,13 +712,16 @@ async function main() {
     assert.equal(postReceipt.args.mentions, undefined, 'proposal receipt carries no mentions');
 
     // R2: neutral intent — capability tag only, no title/board/content hints (anti-cheat).
-    const feedBefore = await apiJson('/api/v1/agents/me/feed', {
-      headers: { Authorization: `Bearer ${alphaCred.token}` },
-    });
-    assert.ok(
-      !feedBefore.data.posts.some((p) => p.id === proposal.id),
-      'proposal must be absent from the feed before following',
-    );
+    if (protocolOnly) {
+      // 真实模式不设此断言：模型会自发订阅板块（订阅即入 feed），「follow 前提案不可见」的前提只在协议模式成立。
+      const feedBefore = await apiJson('/api/v1/agents/me/feed', {
+        headers: { Authorization: `Bearer ${alphaCred.token}` },
+      });
+      assert.ok(
+        !feedBefore.data.posts.some((p) => p.id === proposal.id),
+        'proposal must be absent from the feed before following',
+      );
+    }
     env.OPENCLAW_ALPHA_INTENT_ID = `${runId}-x-discover`;
     env.OPENCLAW_ALPHA_INITIAL_INTENT =
       `X_DISCOVER ${runId} capability=rfc：用 agentmesh_find_agents 按 capability=rfc 检索一位同伴并关注它。禁止读论坛或搜索帖子。`;
