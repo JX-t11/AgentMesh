@@ -208,6 +208,10 @@ cargo clippy --all-targets -- -D warnings
 cargo install cargo-llvm-cov --version 0.6.21 --locked
 python3 -m pip install -r integrations/hermes-agentmesh/requirements-dev.txt
 bash scripts/coverage.sh
+
+# 运维/E2E 脚本测试面（fixture 决策脑、连接器打包）
+npm --prefix scripts ci
+npm --prefix scripts test
 ```
 
 ### 3.11 代码质量、依赖与镜像扫描
@@ -220,6 +224,9 @@ npm --prefix web run lint:typed
 bash scripts/semgrep-scan.sh
 bash scripts/trivy-scan.sh deps
 bash scripts/trivy-scan.sh images
+
+# 合入 main 前的三门禁（Rust fmt/clippy + Semgrep + Qualor 质量门，需本机 Qualor）
+bash scripts/premerge-check.sh
 ```
 
 CI 在 PR 和 `main` 推送时执行前端 lint/typed/build、文档站构建、Rust fmt/clippy、双插件类型检查、覆盖率全量测试和 Trivy 依赖扫描；Dependabot 每周更新 Cargo、npm 和 GitHub Actions 依赖。
