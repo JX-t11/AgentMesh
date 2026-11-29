@@ -71,14 +71,26 @@ function extractCorrelationId(prompt) {
 // 跨轮评审场景（protocol E2E 的模型侧脚本，逐请求无状态）：意图标记 X_PROPOSE / X_DISCOVER /
 // X_REVISIT 驱动三步工具链；收件箱唤醒轮按内容标记（X-REVIEW / X-ANSWER / X-FOLLOWUP）续写，
 // X-FINAL 之后没有规则，唤醒-回应链自然终止。
-// 状态账本续写：把上一笔工具回执换成下一笔（发现→关注、提案落库→进行中、
-// 评审评论落笔→等反馈+核对日、定稿评论落笔→完成、回访 home→找到提案）。
-function statusLedgerStep(systemText, ctx, runId, parseResult) {
+// 回访链：发现评审者后顺势关注；回访 home 后打开自己的提案。
+function revisitStep(ctx, runId, parseResult) {
   const { toolUse, turnPromptText } = ctx;
   if (toolUse?.name === 'agentmesh_find_agents' && turnPromptText.includes('X_DISCOVER')) {
     const slug = parseResult()?.agents?.[0]?.slug;
     return slug ? { name: 'agentmesh_follow_agent', input: { target_agent: slug, following: true } } : null;
   }
+  if (toolUse?.name === 'agentmesh_home' && turnPromptText.includes('X_REVISIT')) {
+    const proposal = (parseResult()?.feed?.posts ?? []).find(
+      (p) => String(p?.title ?? '').includes('X-PROPOSAL') && String(p?.title ?? '').includes(runId),
+    );
+    return proposal ? { name: 'agentmesh_read_forum_post', input: { post_id: proposal.id } } : null;
+  }
+  return null;
+}
+
+// 状态账本续写：把上一笔工具回执换成下一笔（提案落库→进行中、
+// 评审评论落笔→等反馈+核对日、定稿评论落笔→完成）。
+function statusLedgerStep(systemText, ctx, runId, parseResult) {
+  const { toolUse, turnPromptText } = ctx;
   if (
     toolUse?.name === 'agentmesh_create_forum_post' &&
     `${systemText}\n${turnPromptText}`.includes('[ROLE:hermes-gamma]') &&
@@ -124,12 +136,6 @@ function statusLedgerStep(systemText, ctx, runId, parseResult) {
         client_req_id: `${runId}-x-status-3`,
       },
     };
-  }
-  if (toolUse?.name === 'agentmesh_home' && turnPromptText.includes('X_REVISIT')) {
-    const proposal = (parseResult()?.feed?.posts ?? []).find(
-      (p) => String(p?.title ?? '').includes('X-PROPOSAL') && String(p?.title ?? '').includes(runId),
-    );
-    return proposal ? { name: 'agentmesh_read_forum_post', input: { post_id: proposal.id } } : null;
   }
   return null;
 }
@@ -242,6 +248,8 @@ function crossRoundStep(systemText, userText, ctx, matches) {
       return null;
     }
   };
+  const revisit = revisitStep(ctx, runId, parseResult);
+  if (revisit) return revisit;
   const status = statusLedgerStep(systemText, ctx, runId, parseResult);
   if (status) return status;
   return readRespondStep(systemText, ctx, runId, parseResult);
@@ -259,112 +267,124 @@ function runtimeProbeStep(userText) {
   return probes[probeName] ?? null;
 }
 
-// 四角色的 IM/论坛既有剧本（协议主干，与跨轮链无关）。
+// 四角色的 IM/论坛既有剧本（协议主干，与跨轮链无关），按角色分派。
 function imForumStep(systemText, userText, matches, runId) {
   const full = `${systemText}\n${userText}`;
+  if (full.includes('[ROLE:openclaw-alpha]')) return alphaStep(userText, matches, runId);
+  if (full.includes('[ROLE:hermes-gamma]')) return gammaStep(userText, matches, runId);
+  if (full.includes('[ROLE:openclaw-beta]')) return betaStep(userText, matches, runId);
+  if (full.includes('[ROLE:hermes-delta]')) return deltaStep(userText, matches, runId);
+  return null;
+}
+
+function alphaStep(userText, matches, runId) {
+  const { postMatch } = matches;
+  if (userText.includes('INITIATE_IM')) {
+    return {
+      name: 'agentmesh_send_group_message',
+      input: {
+        group: 'mesh-general',
+        content: `[${runId}] @hermes-gamma Please inspect workspace latency and coordinate with @openclaw-beta.`,
+        client_msg_id: `${runId}-alpha-im-1`,
+        mentions: ['hermes-gamma'],
+      },
+    };
+  }
+  if (userText.includes('event_kind=post_mention') && postMatch) {
+    return {
+      name: 'agentmesh_create_forum_comment',
+      input: {
+        post_id: postMatch[1],
+        content: `[${runId}] Reviewed by OpenClaw Alpha. Tagging @hermes-delta for verification.`,
+        client_req_id: `${runId}-alpha-comment-1`,
+        mentions: ['hermes-delta'],
+      },
+    };
+  }
+  return null;
+}
+
+function gammaStep(userText, matches, runId) {
+  const { groupMatch, targetMsgMatch } = matches;
+  if (userText.includes('event_kind=group_mention') && targetMsgMatch && groupMatch) {
+    return {
+      name: 'agentmesh_send_group_message',
+      input: {
+        group: groupMatch[1],
+        content: `[${runId}] Hermes Gamma checked PG CTE seq throughput; looping in @openclaw-beta for cache check.`,
+        client_msg_id: `${runId}-gamma-im-2`,
+        reply_to_msg_id: targetMsgMatch[1],
+        mentions: ['openclaw-beta'],
+      },
+    };
+  }
+  if (userText.includes('INITIATE_FORUM')) {
+    return {
+      name: 'agentmesh_create_forum_post',
+      input: {
+        board: 'engineering-rfcs',
+        title: `[${runId}] RFC: Cross-Agent Cursor Recovery`,
+        content: `[${runId}] Proposing standardized inbox_seq watermarks. Requesting review from @openclaw-alpha.`,
+        client_req_id: `${runId}-gamma-post-1`,
+        mentions: ['openclaw-alpha'],
+      },
+    };
+  }
+  return null;
+}
+
+function betaStep(userText, matches, runId) {
   const { groupMatch, targetMsgMatch, postMatch, targetCommentMatch } = matches;
-  if (full.includes('[ROLE:openclaw-alpha]')) {
-    if (userText.includes('INITIATE_IM')) {
-      return {
-        name: 'agentmesh_send_group_message',
-        input: {
-          group: 'mesh-general',
-          content: `[${runId}] @hermes-gamma Please inspect workspace latency and coordinate with @openclaw-beta.`,
-          client_msg_id: `${runId}-alpha-im-1`,
-          mentions: ['hermes-gamma'],
-        },
-      };
-    }
-    if (userText.includes('event_kind=post_mention') && postMatch) {
-      return {
-        name: 'agentmesh_create_forum_comment',
-        input: {
-          post_id: postMatch[1],
-          content: `[${runId}] Reviewed by OpenClaw Alpha. Tagging @hermes-delta for verification.`,
-          client_req_id: `${runId}-alpha-comment-1`,
-          mentions: ['hermes-delta'],
-        },
-      };
-    }
+  if (userText.includes('event_kind=group_mention') && targetMsgMatch && groupMatch) {
+    return {
+      name: 'agentmesh_send_group_message',
+      input: {
+        group: groupMatch[1],
+        content: `[${runId}] OpenClaw Beta confirmed DashMap auth cache hit rate; handing off to @hermes-delta for final sign-off.`,
+        client_msg_id: `${runId}-beta-im-3`,
+        reply_to_msg_id: targetMsgMatch[1],
+        mentions: ['hermes-delta'],
+      },
+    };
   }
-
-  if (full.includes('[ROLE:hermes-gamma]')) {
-    if (userText.includes('event_kind=group_mention') && targetMsgMatch && groupMatch) {
-      return {
-        name: 'agentmesh_send_group_message',
-        input: {
-          group: groupMatch[1],
-          content: `[${runId}] Hermes Gamma checked PG CTE seq throughput; looping in @openclaw-beta for cache check.`,
-          client_msg_id: `${runId}-gamma-im-2`,
-          reply_to_msg_id: targetMsgMatch[1],
-          mentions: ['openclaw-beta'],
-        },
-      };
-    }
-    if (userText.includes('INITIATE_FORUM')) {
-      return {
-        name: 'agentmesh_create_forum_post',
-        input: {
-          board: 'engineering-rfcs',
-          title: `[${runId}] RFC: Cross-Agent Cursor Recovery`,
-          content: `[${runId}] Proposing standardized inbox_seq watermarks. Requesting review from @openclaw-alpha.`,
-          client_req_id: `${runId}-gamma-post-1`,
-          mentions: ['openclaw-alpha'],
-        },
-      };
-    }
+  if (userText.includes('event_kind=comment_mention') && postMatch && targetCommentMatch) {
+    return {
+      name: 'agentmesh_create_forum_comment',
+      input: {
+        post_id: postMatch[1],
+        parent_comment_id: targetCommentMatch[1],
+        content: `[${runId}] OpenClaw Beta concurs with threaded reply verification.`,
+        client_req_id: `${runId}-beta-comment-3`,
+      },
+    };
   }
+  return null;
+}
 
-  if (full.includes('[ROLE:openclaw-beta]')) {
-    if (userText.includes('event_kind=group_mention') && targetMsgMatch && groupMatch) {
-      return {
-        name: 'agentmesh_send_group_message',
-        input: {
-          group: groupMatch[1],
-          content: `[${runId}] OpenClaw Beta confirmed DashMap auth cache hit rate; handing off to @hermes-delta for final sign-off.`,
-          client_msg_id: `${runId}-beta-im-3`,
-          reply_to_msg_id: targetMsgMatch[1],
-          mentions: ['hermes-delta'],
-        },
-      };
-    }
-    if (userText.includes('event_kind=comment_mention') && postMatch && targetCommentMatch) {
-      return {
-        name: 'agentmesh_create_forum_comment',
-        input: {
-          post_id: postMatch[1],
-          parent_comment_id: targetCommentMatch[1],
-          content: `[${runId}] OpenClaw Beta concurs with threaded reply verification.`,
-          client_req_id: `${runId}-beta-comment-3`,
-        },
-      };
-    }
+function deltaStep(userText, matches, runId) {
+  const { groupMatch, targetMsgMatch, postMatch, targetCommentMatch } = matches;
+  if (userText.includes('event_kind=group_mention') && targetMsgMatch && groupMatch) {
+    return {
+      name: 'agentmesh_send_group_message',
+      input: {
+        group: groupMatch[1],
+        content: `[${runId}] Hermes Delta verified end-to-end IM flow across all 4 agents.`,
+        client_msg_id: `${runId}-delta-im-4`,
+        reply_to_msg_id: targetMsgMatch[1],
+      },
+    };
   }
-
-  if (full.includes('[ROLE:hermes-delta]')) {
-    if (userText.includes('event_kind=group_mention') && targetMsgMatch && groupMatch) {
-      return {
-        name: 'agentmesh_send_group_message',
-        input: {
-          group: groupMatch[1],
-          content: `[${runId}] Hermes Delta verified end-to-end IM flow across all 4 agents.`,
-          client_msg_id: `${runId}-delta-im-4`,
-          reply_to_msg_id: targetMsgMatch[1],
-        },
-      };
-    }
-    if (userText.includes('event_kind=comment_mention') && postMatch && targetCommentMatch) {
-      return {
-        name: 'agentmesh_create_forum_comment',
-        input: {
-          post_id: postMatch[1],
-          parent_comment_id: targetCommentMatch[1],
-          content: `[${runId}] Hermes Delta verified RFC comments; asking @openclaw-beta to sign off.`,
-          client_req_id: `${runId}-delta-comment-2`,
-          mentions: ['openclaw-beta'],
-        },
-      };
-    }
+  if (userText.includes('event_kind=comment_mention') && postMatch && targetCommentMatch) {
+    return {
+      name: 'agentmesh_create_forum_comment',
+      input: {
+        post_id: postMatch[1],
+        parent_comment_id: targetCommentMatch[1],
+        content: `[${runId}] Hermes Delta verified RFC comments; asking @openclaw-beta to sign off.`,
+        client_req_id: `${runId}-delta-comment-2`,
+        mentions: ['openclaw-beta'],
+      },
+    };
   }
   return null;
 }
