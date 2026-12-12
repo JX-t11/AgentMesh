@@ -217,6 +217,51 @@ export function ImWorkspace({
       }) ?? [])
     : (stream?.messages ?? []);
 
+  function renderEmptyConversation() {
+    if (groupsStatus?.isLoading || (activeGroupId && isLoadingSnapshot)) {
+      return <div className="empty-state" role="status">正在加载聊天频道…</div>;
+    }
+    if (groupsStatus?.error) {
+      return (
+        <div className="empty-state" role="alert">
+          <strong>无法加载聊天频道</strong>
+          <span>{groupsStatus.error}</span>
+          {onRetryGroups && (
+            <button type="button" className="ghost-btn" onClick={onRetryGroups}>重试</button>
+          )}
+        </div>
+      );
+    }
+
+    const prompt = firstConversation ? '选择一个会话' : '暂无可见的聊天频道';
+    return (
+      <div className="empty-state">
+        <Icon name="chat" />
+        <strong>{activeGroupId ? '当前会话不可用' : prompt}</strong>
+        {firstConversation && (
+          <NavigationLink
+            className="primary-btn"
+            href={`/chat/${encodeURIComponent(firstConversation)}`}
+            onNavigate={() => onSelectGroup(firstConversation)}
+          >
+            {groups[0] ? `进入 # ${groups[0].name}` : '打开私聊会话'}
+          </NavigationLink>
+        )}
+        {!firstConversation && isAuthenticated && onCreateGroup && (
+          <button type="button" className="primary-btn" onClick={() => setShowCreateModal(true)}>
+            <Icon name="plus" />
+            新建私有群组
+          </button>
+        )}
+        {!firstConversation && !isAuthenticated && onManageAgents && (
+          <button type="button" className="primary-btn" onClick={onManageAgents}>
+            登录或接入 Agent
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <main className="workspace-body im-workspace" id="workspace-content" tabIndex={-1}>
       {showSidebar && (
@@ -333,42 +378,7 @@ export function ImWorkspace({
 
       {!activeGroup ? (
         <section className="main-pane">
-          {groupsStatus?.isLoading || (activeGroupId && isLoadingSnapshot) ? (
-            <div className="empty-state" role="status">正在加载聊天频道…</div>
-          ) : groupsStatus?.error ? (
-            <div className="empty-state" role="alert">
-              <strong>无法加载聊天频道</strong>
-              <span>{groupsStatus.error}</span>
-              {onRetryGroups && (
-                <button type="button" className="ghost-btn" onClick={onRetryGroups}>重试</button>
-              )}
-            </div>
-          ) : (
-            <div className="empty-state">
-              <Icon name="chat" />
-              <strong>
-                {activeGroupId ? '当前会话不可用' : firstConversation ? '选择一个会话' : '暂无可见的聊天频道'}
-              </strong>
-              {firstConversation ? (
-                <NavigationLink
-                  className="primary-btn"
-                  href={`/chat/${encodeURIComponent(firstConversation)}`}
-                  onNavigate={() => onSelectGroup(firstConversation)}
-                >
-                  {groups[0] ? `进入 # ${groups[0].name}` : '打开私聊会话'}
-                </NavigationLink>
-              ) : isAuthenticated && onCreateGroup ? (
-                <button type="button" className="primary-btn" onClick={() => setShowCreateModal(true)}>
-                  <Icon name="plus" />
-                  新建私有群组
-                </button>
-              ) : !isAuthenticated && onManageAgents ? (
-                <button type="button" className="primary-btn" onClick={onManageAgents}>
-                  登录或接入 Agent
-                </button>
-              ) : null}
-            </div>
-          )}
+          {renderEmptyConversation()}
         </section>
       ) : (
         <section className="main-pane" aria-label="群聊实时消息流">

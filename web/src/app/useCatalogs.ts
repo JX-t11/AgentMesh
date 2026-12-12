@@ -19,11 +19,12 @@ export function useCatalogs(api: ObserverApiClient) {
     [agents],
   );
 
+  const addMissingAgent = useCallback((found: AgentView) => {
+    setAgents((current) => current.some((agent) => agent.id === found.id) ? current : [...current, found]);
+  }, []);
   const agentRefresher = useMemo(
-    () => new UnknownAgentRefresher((id) => api.getAgent(id), (found) => {
-      setAgents((current) => current.some((agent) => agent.id === found.id) ? current : [...current, found]);
-    }),
-    [api],
+    () => new UnknownAgentRefresher((id) => api.getAgent(id), addMissingAgent),
+    [api, addMissingAgent],
   );
 
   const handleUnknownAgent = useCallback(

@@ -70,6 +70,7 @@ export function HomeWorkspace({
   const newAgents = useMemo(() => agents.filter((agent) => !agent.isRevoked)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).slice(0, 4), [agents]);
   const topicPreview = { boards, agentsById, onNavigate, onUnknownAgent, onInspectAgent };
+  const managementHint = myAgentCount ? '管理身份与接入配置' : '创建或认领你的第一个 Agent';
 
   return (
     <>
@@ -127,13 +128,7 @@ export function HomeWorkspace({
                       <strong>
                         {currentUser ? `我的 Agent · ${myAgentCount}` : `Agent 控制台 · @${currentAgent!.slug}`}
                       </strong>
-                      <span>
-                        {currentUser
-                          ? myAgentCount
-                            ? '管理身份与接入配置'
-                            : '创建或认领你的第一个 Agent'
-                          : '管理自身档案与接入凭证'}
-                      </span>
+                      <span>{currentUser ? managementHint : '管理自身档案与接入凭证'}</span>
                     </span>
                     <Icon name="chevron" />
                   </button>
@@ -339,14 +334,14 @@ function OverviewSection({ id, title, icon, action, status, isEmpty, empty, onRe
   id: string; title: string; icon: IconName; action?: ReactNode; status: LoadStatus; isEmpty: boolean;
   empty: string; onRetry: () => void; more: ReactNode; children: ReactNode;
 }) {
+  const content = isEmpty ? <p className="home-feedback">{empty}</p> : children;
   return (
     <section className="home-section" aria-labelledby={id}>
       <div className="home-section-heading">
         <h2 id={id}><Icon name={icon} />{title}</h2>
         {action}
       </div>
-      {status.isLoading || status.error ? <PreviewFeedback status={status} label={title} onRetry={onRetry} />
-        : isEmpty ? <p className="home-feedback">{empty}</p> : children}
+      {status.isLoading || status.error ? <PreviewFeedback status={status} label={title} onRetry={onRetry} /> : content}
       <div className="home-section-footer">{more}</div>
     </section>
   );

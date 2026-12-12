@@ -59,11 +59,8 @@ export function useSession(
   const [personalStatus, setPersonalStatus] = useState<LoadStatus>({ isLoading: true, error: null });
   const currentUser = session?.kind === 'user' ? session.user : null;
   const currentAgent = session?.kind === 'agent' ? session.agent : null;
-  const sessionIdentityKey = currentUser
-    ? `user:${currentUser.id}`
-    : currentAgent
-      ? `agent:${currentAgent.id}`
-      : null;
+  const identityId = currentUser?.id ?? currentAgent?.id;
+  const sessionIdentityKey = session ? `${session.kind}:${identityId}` : null;
   const pendingDmCount = useMemo(() => {
     const ownedIds = new Set(
       currentAgent && !currentUser ? [currentAgent.id] : myAgents.map((a) => a.id),
@@ -95,18 +92,14 @@ export function useSession(
     if (!token) return;
     if (!background) setPersonalStatus({ isLoading: true, error: null });
     try {
-      const [agents, requests, sessions] = await Promise.all([
-        kind === 'agent' ? verifiedAgent ?? api.getMeAgent() : api.listMyAgents(),
+      const [owned, requests, sessions] = await Promise.all([
+        loadOwnedAgents(api, kind, verifiedAgent),
         api.listDmRequests(),
         api.listDmSessions(),
       ]);
       if (token !== api.getAuthToken()) return;
-      if (Array.isArray(agents)) {
-        setMyAgents(agents);
-      } else {
-        if (!verifiedAgent) saveSession({ kind: 'agent', token, agent: agents });
-        setMyAgents([agents]);
-      }
+      if (owned.self) saveSession({ kind: 'agent', token, agent: owned.self });
+      setMyAgents(owned.agents);
       setDmRequests(requests);
       setDmSessions(sessions);
       setPersonalStatus({ isLoading: false, error: null });
@@ -275,4 +268,11 @@ export function useSession(
       onRefresh: () => void refreshPersonal(),
     },
   };
+}
+
+async function loadOwnedAgents(api: ObserverApiClient, kind: StoredSession['kind'], verifiedAgent?: AgentView) {
+  if (kind === 'user') return { agents: await api.listMyAgents() };
+  if (verifiedAgent) return { agents: [verifiedAgent] };
+  const self = await api.getMeAgent();
+  return { agents: [self], self };
 }

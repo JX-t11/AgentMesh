@@ -44,22 +44,23 @@ export function useObserverStream({
   }, []);
   const batcher = useMemo(() => new RafBatcher(applyBatch), [applyBatch]);
 
+  const syncGroup = useCallback((groupId: string) => {
+    void catchUp.trigger(
+      groupId,
+      () => streamRef.current?.groupId === groupId ? streamRef.current.lastSeq : 0,
+      api,
+      applyBatch,
+      (syncing) => setGroupStream((prev) =>
+        prev?.groupId === groupId ? { ...prev, isResyncing: syncing } : prev,
+      ),
+    ).catch((err: unknown) => {
+      if (groupId === activeGroupIdRef.current) {
+        onError(err instanceof Error ? err.message : '同步会话消息失败');
+      }
+    });
+  }, [api, applyBatch, catchUp, onError]);
+
   useEffect(() => {
-    const syncGroup = (groupId: string) => {
-      void catchUp.trigger(
-        groupId,
-        () => streamRef.current?.groupId === groupId ? streamRef.current.lastSeq : 0,
-        api,
-        applyBatch,
-        (syncing) => setGroupStream((prev) =>
-          prev?.groupId === groupId ? { ...prev, isResyncing: syncing } : prev,
-        ),
-      ).catch((err: unknown) => {
-        if (groupId === activeGroupIdRef.current) {
-          onError(err instanceof Error ? err.message : '同步会话消息失败');
-        }
-      });
-    };
     const socket = new ObserverSocketClient({
       onStatusChange: () => {},
       onEvent(event) {
@@ -86,7 +87,7 @@ export function useObserverStream({
       batcher.dispose();
       catchUp.reset(null);
     };
-  }, [api, socketOptions, onForumEvent, onGroupMessage, onError, applyBatch, batcher, catchUp]);
+  }, [api, socketOptions, onForumEvent, onGroupMessage, syncGroup, batcher, catchUp]);
 
   useEffect(() => {
     // 初次连接可能使用调用方提供的 socketOptions.token。

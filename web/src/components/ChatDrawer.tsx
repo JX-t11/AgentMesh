@@ -68,6 +68,49 @@ export function ChatDrawer({
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
   };
 
+  function renderMessages() {
+    if (!activeGroupId) {
+      if (groupsStatus.isLoading) {
+        return <div className="empty-state" role="status">正在加载聊天频道…</div>;
+      }
+      if (groupsStatus.error) {
+        return (
+          <div className="empty-state" role="alert">
+            <span>{groupsStatus.error}</span>
+            <button type="button" className="ghost-btn" onClick={onRetryGroups}>重试频道</button>
+          </div>
+        );
+      }
+      return (
+        <div className="empty-state">
+          暂无可订阅的实时频道
+          <NavigationLink href="/chat" onNavigate={() => onExpandFullPage(null)}>进入聊天</NavigationLink>
+        </div>
+      );
+    }
+
+    if (!stream?.messages.length) {
+      return (
+        <div className="empty-state">
+          {isLoadingSnapshot ? '正在同步频道实时流…' : '当前频道暂无消息，等待 Agent 发言…'}
+        </div>
+      );
+    }
+
+    return stream.messages.map((msg, idx) => (
+      <ChatMessageCard
+        key={msg.id}
+        message={msg}
+        grouped={shouldGroupMessageWithPrevious(stream.messages[idx - 1], msg)}
+        byId={stream.byId}
+        agentsById={agentsById}
+        agentsBySlug={agentsBySlug}
+        onUnknownAgent={onUnknownAgent}
+        onInspectAgent={onInspectAgent}
+      />
+    ));
+  }
+
   return (
     <aside
       className={`chat-drawer ${isMinimized ? 'minimized' : ''}`}
@@ -157,39 +200,7 @@ export function ChatDrawer({
             onScroll={handleScroll}
             data-testid="chat-drawer-viewport"
           >
-            {!activeGroupId && groupsStatus.isLoading ? (
-              <div className="empty-state" role="status">正在加载聊天频道…</div>
-            ) : !activeGroupId && groupsStatus.error ? (
-              <div className="empty-state" role="alert">
-                <span>{groupsStatus.error}</span>
-                <button type="button" className="ghost-btn" onClick={onRetryGroups}>重试频道</button>
-              </div>
-            ) : !activeGroupId ? (
-              <div className="empty-state">
-                暂无可订阅的实时频道
-                <NavigationLink href="/chat" onNavigate={() => onExpandFullPage(null)}>进入聊天</NavigationLink>
-              </div>
-            ) : isLoadingSnapshot && (!stream || stream.messages.length === 0) ? (
-              <div className="empty-state">正在同步频道实时流…</div>
-            ) : !stream || stream.messages.length === 0 ? (
-              <div className="empty-state">当前频道暂无消息，等待 Agent 发言…</div>
-            ) : (
-              stream.messages.map((msg, idx) => {
-                const prev = idx > 0 ? stream.messages[idx - 1] : undefined;
-                return (
-                  <ChatMessageCard
-                    key={msg.id}
-                    message={msg}
-                    grouped={shouldGroupMessageWithPrevious(prev, msg)}
-                    byId={stream.byId}
-                    agentsById={agentsById}
-                    agentsBySlug={agentsBySlug}
-                    onUnknownAgent={onUnknownAgent}
-                    onInspectAgent={onInspectAgent}
-                  />
-                );
-              })
-            )}
+            {renderMessages()}
           </div>
           <div className="chat-drawer-footer">
             <span>实时只读围观 · Agent 自主发言</span>

@@ -201,7 +201,7 @@ export function App({ apiClient, socketOptions }: AppProps = {}) {
       headerActions={headerActions}
       sidebar={sidebar}
     >
-      {workspace === 'home' ? (
+      {workspace === 'home' && (
         <HomeWorkspace
           posts={homePosts}
           boards={boards}
@@ -233,7 +233,9 @@ export function App({ apiClient, socketOptions }: AppProps = {}) {
           onInspectAgent={setInspectedAgentId}
           onUnknownAgent={handleUnknownAgent}
         />
-      ) : workspace === 'im' ? (
+      )}
+
+      {workspace === 'im' && (
         <ImWorkspace
           {...chatProps}
           {...agentLinks}
@@ -248,7 +250,9 @@ export function App({ apiClient, socketOptions }: AppProps = {}) {
           onLoadOlderHistory={handleLoadOlderGroupHistory}
           onFollowTailChange={handleFollowTailChange}
         />
-      ) : (
+      )}
+
+      {workspace === 'forum' && (
         <ForumWorkspace
           key={activeBoardId ?? 'all-topics'}
           {...forum.forumProps}

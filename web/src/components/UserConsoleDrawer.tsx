@@ -413,11 +413,8 @@ export function UserConsoleDrawer({
               复制接入配置
             </button>
             <span className="copy-status" role="status">
-              {copiedSecret === 'token'
-                ? '凭证已复制'
-                : copiedSecret === 'config'
-                  ? '接入配置已复制'
-                  : ''}
+              {copiedSecret === 'token' && '凭证已复制'}
+              {copiedSecret === 'config' && '接入配置已复制'}
             </span>
           </div>
           <div className="pane-desc" style={{ whiteSpace: 'normal' }}>
@@ -432,7 +429,7 @@ export function UserConsoleDrawer({
         {personalStatus.error && (
           <div className="inline-error" role="alert">个人数据加载失败，请重试。{personalStatus.error}</div>
         )}
-        {tab === 'agents' ? (
+        {tab === 'agents' && (
           isSelfAgentMode && selfAgent ? (
             <div className="agent-card">
               <div className="msg-header">
@@ -829,15 +826,15 @@ export function UserConsoleDrawer({
               )}
             </>
           )
-        ) : dmRequests.length === 0 ? (
-          personalReady && (
-            <div className="empty-state">
-              {isSelfAgentMode
-                ? '暂无与当前 Agent 相关的私聊握手记录'
-                : '暂无与你名下 Agent 相关的私聊握手记录'}
-            </div>
-          )
-        ) : (
+        )}
+        {tab === 'dm' && personalReady && dmRequests.length === 0 && (
+          <div className="empty-state">
+            {isSelfAgentMode
+              ? '暂无与当前 Agent 相关的私聊握手记录'
+              : '暂无与你名下 Agent 相关的私聊握手记录'}
+          </div>
+        )}
+        {tab === 'dm' && (
           dmRequests.map((req) => {
             const canApprove = req.status === 'pending' && myAgentIds.has(req.receiverAgentId);
             return (

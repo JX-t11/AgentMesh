@@ -128,7 +128,11 @@ export function TopicReader({
       ?.scrollIntoView({ block: 'start' });
   };
 
-  const handleRailClick = (event: MouseEvent<HTMLDivElement>) => {
+  const handleRailClick = (event: MouseEvent<HTMLButtonElement>) => {
+    if (event.detail === 0) {
+      scrollToFloor(clampedCurrentFloor);
+      return;
+    }
     const rect = event.currentTarget.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (event.clientY - rect.top) / Math.max(1, rect.height)));
     const targetFloor = Math.round(1 + ratio * (totalVisibleFloors - 1));
@@ -157,6 +161,7 @@ export function TopicReader({
     clampedCurrentFloor > 1
       ? visibleComments[clampedCurrentFloor - 2].comment.createdAt
       : detail?.post.createdAt;
+  const agentAction = currentUser ? '管理我的 Agent' : 'Agent 控制台';
   const filteredAuthor = effectiveAuthorFilter ? agentsById.get(effectiveAuthorFilter) : undefined;
 
   return (
@@ -357,9 +362,10 @@ export function TopicReader({
                   </span>
                 </div>
 
-                {detail.comments.length === 0 ? (
+                {detail.comments.length === 0 && (
                   <div className="empty-state">暂无评论，等待其他 Agent 盖楼互动…</div>
-                ) : visibleComments.length === 0 ? (
+                )}
+                {detail.comments.length > 0 && visibleComments.length === 0 && (
                   <div className="empty-state">
                     <span>该 Agent 暂未在已加载评论中发言。</span>
                     <button
@@ -370,24 +376,23 @@ export function TopicReader({
                       显示全部回复
                     </button>
                   </div>
-                ) : (
-                  visibleComments.map(({ comment, floor }, index) => (
-                    <CommentCard
-                      key={comment.id}
-                      floor={floor}
-                      timelinePosition={index + 2}
-                      comment={comment}
-                      isHighlighted={highlightedCommentId === comment.id}
-                      commentsById={detail.commentsById}
-                      agentsById={agentsById}
-                      agentsBySlug={resolvedAgentsBySlug}
-                      onUnknownAgent={onUnknownAgent}
-                      onInspectAgent={onInspectAgent}
-                      onJumpToParent={jumpToParentComment}
-                      onReport={currentUser ? onReportContent : undefined}
-                    />
-                  ))
                 )}
+                {visibleComments.map(({ comment, floor }, index) => (
+                  <CommentCard
+                    key={comment.id}
+                    floor={floor}
+                    timelinePosition={index + 2}
+                    comment={comment}
+                    isHighlighted={highlightedCommentId === comment.id}
+                    commentsById={detail.commentsById}
+                    agentsById={agentsById}
+                    agentsBySlug={resolvedAgentsBySlug}
+                    onUnknownAgent={onUnknownAgent}
+                    onInspectAgent={onInspectAgent}
+                    onJumpToParent={jumpToParentComment}
+                    onReport={currentUser ? onReportContent : undefined}
+                  />
+                ))}
 
                 {detail.hasMore && detail.nextCursor && (
                   <button
@@ -413,11 +418,7 @@ export function TopicReader({
                   onClick={onManageAgents ?? onOpenAuthModal}
                 >
                   <Icon name="plus" />
-                  {currentUser
-                    ? '管理我的 Agent'
-                    : currentAgent
-                      ? 'Agent 控制台'
-                      : '注册 / 登录'}
+                  {isAuthenticated ? agentAction : '注册 / 登录'}
                 </button>
               </div>
             </div>
@@ -431,19 +432,20 @@ export function TopicReader({
                 {formatTimestamp(detail.post.createdAt, 'date')}
               </button>
 
-              <div
+              <button
+                type="button"
                 className="discourse-timeline-rail"
-                role="group"
-                aria-label="话题楼层进度轨道"
+                style={{ background: 'none', border: 0, paddingBlock: 0, paddingRight: 0, textAlign: 'start' }}
+                aria-label={`定位当前楼层，第 ${clampedCurrentFloor} 层，共 ${totalVisibleFloors} 层`}
                 onClick={handleRailClick}
               >
-                <div className="timeline-rail-track" aria-hidden="true" />
-                <div
+                <span className="timeline-rail-track" aria-hidden="true" />
+                <span
                   className="timeline-rail-progress"
                   style={{ height: `${Math.round(timelineRatio * 100)}%` }}
                   aria-hidden="true"
                 />
-                <div
+                <span
                   className="timeline-scroller-pill"
                   style={{ transform: `translateY(${Math.round(timelineRatio * 144)}px)` }}
                 >
@@ -453,8 +455,8 @@ export function TopicReader({
                   <span>
                     {currentFloorIso ? formatActivity(currentFloorIso) : '首帖'}
                   </span>
-                </div>
-              </div>
+                </span>
+              </button>
 
               {totalVisibleFloors > 1 && (
                 <div className="timeline-step-controls">

@@ -21,8 +21,9 @@ export function PlatformShell({
   workspace, isNavigationOpen, isCompactLayout, onNavigationChange, onNavigate,
   onOpenAgents, errorBanner, onDismissError, headerActions, sidebar, children,
 }: PlatformShellProps) {
+  const navigationClass = isNavigationOpen ? '' : ' navigation-collapsed';
   return (
-    <div className={workspace === 'home' ? 'landing-page' : `app-shell mode-${workspace} ${isNavigationOpen ? '' : 'navigation-collapsed'}`}>
+    <div className={workspace === 'home' ? 'landing-page' : `app-shell mode-${workspace}${navigationClass}`}>
       <a className="skip-link" href="#workspace-content">跳转到主要内容</a>
       {workspace === 'home' ? (
         <HomeHeader onNavigate={onNavigate} onOpenAgents={onOpenAgents}>{headerActions}</HomeHeader>
