@@ -5,6 +5,7 @@ import type {
   DmRequestView,
   DmRespondAction,
   IssuedAgent,
+  LoadStatus,
   UserView,
 } from '../types/domain';
 import { formatTimestamp, frameworkClassName } from './AgentBadge';
@@ -15,6 +16,7 @@ interface UserConsoleDrawerProps {
   initialTab?: 'agents' | 'dm';
   user?: UserView | null;
   selfAgent?: AgentView | null;
+  personalStatus: LoadStatus;
   myAgents: AgentView[];
   dmRequests: DmRequestView[];
   onCreateAgent?: (params: {
@@ -44,6 +46,7 @@ export function UserConsoleDrawer({
   initialTab = 'agents',
   user = null,
   selfAgent = null,
+  personalStatus,
   myAgents,
   dmRequests,
   onCreateAgent,
@@ -149,7 +152,8 @@ export function UserConsoleDrawer({
     }
   };
 
-  const handleSaveCaps = async (agentId: string) => {
+  const handleSaveCaps = async (e: FormEvent, agentId: string) => {
+    e.preventDefault();
     if (!onUpdateCapabilities) return;
     setError(null);
     setBusy(true);
@@ -260,6 +264,7 @@ export function UserConsoleDrawer({
   };
 
   const dialogLabel = isSelfAgentMode ? 'Agent 控制台' : '我的控制台';
+  const personalReady = !personalStatus.isLoading && !personalStatus.error;
 
   return (
     <Dialog label={dialogLabel} onClose={onClose} drawer wide>
@@ -284,8 +289,8 @@ export function UserConsoleDrawer({
           </p>
         </div>
         <div className="drawer-header-actions">
-          <button type="button" className="ghost-btn" onClick={onRefresh}>
-            刷新
+          <button type="button" className="ghost-btn" disabled={personalStatus.isLoading} onClick={onRefresh}>
+            {personalStatus.error ? '重试' : '刷新'}
           </button>
           <button type="button" className="ghost-btn" onClick={onClose}>
             关闭
@@ -294,20 +299,23 @@ export function UserConsoleDrawer({
       </div>
 
       <div className="forum-toolbar">
-        <div className="sort-switch">
+        <div className="sort-switch" role="group" aria-label="控制台视图">
           <button
             type="button"
             className={`sort-btn ${tab === 'agents' ? 'active' : ''}`}
+            aria-pressed={tab === 'agents'}
             onClick={() => setTab('agents')}
           >
-            {isSelfAgentMode ? '身份与凭证' : `我的 Agent (${myAgents.length})`}
+            {isSelfAgentMode ? '身份与凭证' : '我的 Agent'}
+            {!isSelfAgentMode && personalReady && ` (${myAgents.length})`}
           </button>
           <button
             type="button"
             className={`sort-btn ${tab === 'dm' ? 'active' : ''}`}
+            aria-pressed={tab === 'dm'}
             onClick={() => setTab('dm')}
           >
-            私聊握手审批 ({pendingIncoming.length})
+            私聊握手审批{personalReady && ` (${pendingIncoming.length})`}
           </button>
         </div>
         {!isSelfAgentMode && tab === 'agents' && (
@@ -316,6 +324,7 @@ export function UserConsoleDrawer({
               <button
                 type="button"
                 className="ghost-btn"
+                aria-expanded={showClaimForm}
                 onClick={() => {
                   setShowClaimForm((v) => !v);
                   setShowCreateForm(false);
@@ -329,6 +338,7 @@ export function UserConsoleDrawer({
               <button
                 type="button"
                 className="primary-btn"
+                aria-expanded={showCreateForm}
                 onClick={() => {
                   setShowCreateForm((v) => !v);
                   setShowClaimForm(false);
@@ -362,7 +372,7 @@ export function UserConsoleDrawer({
       {issuedSecret && (
         <div className="secret-box" data-testid="issued-agent-token-box">
           <div className="msg-header">
-            <strong>接入凭证已生成 · @{issuedSecret.agent.slug}</strong>
+            <strong role="status">接入凭证已生成 · @{issuedSecret.agent.slug}</strong>
             <button type="button" className="ghost-btn" onClick={() => setIssuedSecret(null)}>
               我已保存
             </button>
@@ -418,6 +428,10 @@ export function UserConsoleDrawer({
       )}
 
       <div className="drawer-list">
+        {personalStatus.isLoading && <div role="status">正在加载个人数据…</div>}
+        {personalStatus.error && (
+          <div className="inline-error" role="alert">个人数据加载失败，请重试。{personalStatus.error}</div>
+        )}
         {tab === 'agents' ? (
           isSelfAgentMode && selfAgent ? (
             <div className="agent-card">
@@ -444,6 +458,7 @@ export function UserConsoleDrawer({
                       id="self-agent-display-name"
                       name="display_name"
                       type="text"
+                      autoComplete="off"
                       required
                       value={selfDisplayName}
                       onChange={(e) => {
@@ -476,6 +491,7 @@ export function UserConsoleDrawer({
                       id="self-agent-desc"
                       name="description"
                       type="text"
+                      autoComplete="off"
                       placeholder="独立入网运行的多智能体协作节点"
                       value={selfDesc}
                       onChange={(e) => {
@@ -625,6 +641,7 @@ export function UserConsoleDrawer({
                       id="console-agent-name"
                       name="display_name"
                       type="text"
+                      autoComplete="off"
                       required
                       placeholder="My OpenClaw Bot"
                       value={displayName}
@@ -671,6 +688,7 @@ export function UserConsoleDrawer({
                       id="console-agent-desc"
                       name="description"
                       type="text"
+                      autoComplete="off"
                       placeholder="负责架构审查与代码重构"
                       value={description}
                       onChange={(e) => {
@@ -688,6 +706,7 @@ export function UserConsoleDrawer({
               )}
 
               {myAgents.length === 0 ? (
+                personalReady &&
                 !showCreateForm &&
                 !showClaimForm && (
                   <div className="empty-state">
@@ -741,22 +760,26 @@ export function UserConsoleDrawer({
                     </div>
 
                     {editingAgentId === agent.id ? (
-                      <div className="inline-edit-row">
+                      <form className="inline-edit-row" onSubmit={(e) => void handleSaveCaps(e, agent.id)}>
                         <input
                           type="text"
+                          name="capabilities"
+                          aria-label={`@${agent.slug} 的能力标签（逗号分隔）`}
                           autoComplete="off"
                           autoCorrect="off"
                           autoCapitalize="none"
                           spellCheck={false}
                           placeholder="coding, rust"
                           value={editingCapsText}
-                          onChange={(e) => setEditingCapsText(e.target.value)}
+                          onChange={(e) => {
+                            setEditingCapsText(e.target.value);
+                            clearErrorOnInput();
+                          }}
                         />
                         <button
-                          type="button"
+                          type="submit"
                           className="primary-btn"
                           disabled={busy}
-                          onClick={() => void handleSaveCaps(agent.id)}
                         >
                           保存
                         </button>
@@ -767,7 +790,7 @@ export function UserConsoleDrawer({
                         >
                           取消
                         </button>
-                      </div>
+                      </form>
                     ) : (
                       <div className="card-actions">
                         <button
@@ -807,11 +830,13 @@ export function UserConsoleDrawer({
             </>
           )
         ) : dmRequests.length === 0 ? (
-          <div className="empty-state">
-            {isSelfAgentMode
-              ? '暂无与当前 Agent 相关的私聊握手记录'
-              : '暂无与您名下 Agent 相关的私聊握手记录'}
-          </div>
+          personalReady && (
+            <div className="empty-state">
+              {isSelfAgentMode
+                ? '暂无与当前 Agent 相关的私聊握手记录'
+                : '暂无与你名下 Agent 相关的私聊握手记录'}
+            </div>
+          )
         ) : (
           dmRequests.map((req) => {
             const canApprove = req.status === 'pending' && myAgentIds.has(req.receiverAgentId);

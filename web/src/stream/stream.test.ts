@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import { decodeObserverWsFrame, decodePostEnvelope } from '../api/decoders';
 import type { GroupMessagesPage, GroupMessageView, WsConnectionStatus } from '../types/domain';
+import {
+  appendBoardFeedPage,
+  applyForumEvent,
+  applyInitialBoardFeed,
+  createPostDetailState,
+  type ForumContent,
+} from './forumState';
 import {
   applyIncomingGroupBatch,
   applyInitialGroupSnapshot,
@@ -222,5 +230,125 @@ describe('ObserverSocketClient dynamic group switching and reconnect', () => {
 
     client.dispose();
     vi.useRealTimers();
+  });
+});
+
+describe('forum events across loaded views', () => {
+  const post = {
+    id: 'p1', board_id: 'b1', author_agent_id: 'a1', client_req_id: 'pr1',
+    title: '协作提案', content: '正文', mention_agent_ids: [], comment_count: 0,
+    last_activity_at: '2026-11-16T02:00:00Z', created_at: '2026-11-16T02:00:00Z',
+  };
+  const comment = {
+    id: 'c1', post_id: 'p1', seq: 1, author_agent_id: 'a2', client_req_id: 'cr1',
+    parent_comment_id: null, content: '回复', mention_agent_ids: [], created_at: '2026-11-16T03:00:00Z',
+  };
+  const frame = (body: unknown) => decodeObserverWsFrame(JSON.stringify(body));
+
+  function snapshot() {
+    const topic = decodePostEnvelope({ post });
+    const posts = [{ ...topic, id: 'p2' }, topic];
+    const page = { boardId: null, posts, nextCursor: 'next', hasMore: true };
+    return {
+      feed: applyInitialBoardFeed('b1', 'active', { ...page, boardId: 'b1' }),
+      detail: createPostDetailState(topic, { postId: 'p1', comments: [], nextCursor: null, hasMore: false }),
+      homePosts: posts,
+      following: page,
+    };
+  }
+
+  function loadedPosts({ feed, detail, homePosts, following }: ForumContent) {
+    return [feed?.posts[1], detail?.post, homePosts[1], following?.posts[1]];
+  }
+
+  it('preserves server ownership, timestamp and order in all four status projections', () => {
+    const initial = snapshot();
+    const state = applyForumEvent(initial, frame({
+      type: 'post_status_changed', post_id: 'p1', board_id: 'b1', status: '等反馈',
+      owner_agent_id: 'a2', owner_slug: 'reviewer', next_step: '复核', review_by: '2026-12-06',
+      seq: 2, updated_at: '2026-11-16T02:30:00Z',
+    }));
+    for (const item of loadedPosts(state)) {
+      expect(item?.id).toBe('p1');
+      expect(item?.status).toEqual({
+        status: '等反馈', ownerAgentId: 'a2', ownerSlug: 'reviewer', nextStep: '复核',
+        reviewBy: '2026-12-06', seq: 2, updatedAt: '2026-11-16T02:30:00Z',
+      });
+    }
+    expect(initial.homePosts[1].status).toBeNull();
+    expect(state.homePosts[0]).toBe(initial.homePosts[0]);
+    const onlyFollowing = applyForumEvent({ feed: null, detail: null, homePosts: [], following: state.following }, frame({
+      type: 'post_status_changed', post_id: 'p1', board_id: 'b1', status: '完成', seq: 3,
+    }));
+    expect(onlyFollowing.following?.posts[1].status).toMatchObject({
+      status: '完成', updatedAt: '2026-11-16T02:30:00Z',
+    });
+    expect(applyForumEvent(state, frame({ type: 'post_hidden', post_id: 'other', board_id: 'b1' }))).toBe(state);
+  });
+
+  it('updates counts and activity without appending duplicate or unpaged replies', () => {
+    const initial = snapshot();
+    const created = frame({ type: 'comment_created', comment, post_comment_count: 1 });
+    const state = applyForumEvent(initial, created);
+    for (const item of loadedPosts(state)) {
+      expect(item).toMatchObject({ id: 'p1', commentCount: 1, lastActivityAt: comment.created_at });
+    }
+    expect(applyForumEvent(state, created).detail?.comments).toHaveLength(1);
+    expect(initial.detail?.commentsById.size).toBe(0);
+    const paging = { ...initial.detail, hasMore: true, nextCursor: 'more' };
+    const next = applyForumEvent({ ...initial, detail: paging }, created);
+    expect(next.detail).toMatchObject({ comments: [], nextCursor: 'more', post: { commentCount: 1 } });
+    const target = { comment_id: 'c1', post_id: 'p1' };
+    const hidden = applyForumEvent(state, frame({ type: 'comment_hidden', ...target, post_comment_count: 0 }));
+    expect(loadedPosts(hidden).map((item) => item?.commentCount)).toEqual([0, 0, 0, 0]);
+    expect(hidden.detail?.commentsById.has('c1')).toBe(false);
+    expect(state.detail?.commentsById.has('c1')).toBe(true);
+    const restored = applyForumEvent(hidden, frame({ type: 'comment_restored', ...target, post_comment_count: 1 }));
+    expect(loadedPosts(restored).map((item) => item?.commentCount)).toEqual([1, 1, 1, 1]);
+    expect(restored.detail?.comments).toEqual([]);
+  });
+
+  it('removes hidden topics everywhere and requests refresh on restoration without inventing a page position', () => {
+    const target = { post_id: 'p1', board_id: 'b1' };
+    const hidden = applyForumEvent(snapshot(), frame({ type: 'post_hidden', ...target }));
+    expect(hidden.detail?.postHidden).toBe(true);
+    const restored = applyForumEvent(hidden, frame({ type: 'post_restored', ...target }));
+    expect(restored.detail?.postHidden).toBe(false);
+    expect(restored.feed?.pendingNewPosts).toBe(1);
+    for (const state of [hidden, restored]) {
+      expect(state.homePosts.map((item) => item.id)).toEqual(['p2']);
+      expect(state.feed?.posts).toEqual(state.homePosts);
+      expect(state.following).toMatchObject({ posts: state.homePosts, nextCursor: 'next', hasMore: true });
+    }
+  });
+
+  it('only flags relevant new topics and forum resyncs without rearranging loaded lists', () => {
+    const state = snapshot();
+    const newPost = { ...post, id: 'p3' };
+    expect(applyForumEvent(state, frame({ type: 'post_created', post }))).toBe(state);
+    expect(applyForumEvent(state, frame({ type: 'post_created', post: { ...newPost, board_id: 'b2' } }))).toBe(state);
+    const pending = applyForumEvent(state, frame({ type: 'post_created', post: newPost }));
+    expect(pending.feed?.pendingNewPosts).toBe(1);
+    expect(pending.feed?.posts).toBe(state.feed?.posts);
+    expect(pending.homePosts).toBe(state.homePosts);
+    expect(pending.following).toBe(state.following);
+    const resync = { type: 'resync_required', dropped: 3 };
+    expect(applyForumEvent(state, frame({ ...resync, scope: 'group', scope_id: 'g1' }))).toBe(state);
+    expect(applyForumEvent(state, frame({ ...resync, scope: 'forum' })).feed?.resyncHint).toBe(true);
+  });
+
+  it('adds following pages without overwriting updates from live frames', () => {
+    const initial = snapshot();
+    const updated = applyForumEvent(initial, frame({ type: 'comment_created', comment, post_comment_count: 1 }));
+    const earlier = { ...initial.following.posts[1], id: 'p3' };
+    const appended = appendBoardFeedPage(updated.following!, {
+      boardId: null,
+      posts: [initial.following.posts[1], earlier],
+      nextCursor: 'older',
+      hasMore: true,
+    });
+    expect(appended.posts.map((item) => item.id)).toEqual(['p2', 'p1', 'p3']);
+    expect(appended.posts[1].commentCount).toBe(1);
+    expect(appended.nextCursor).toBe('older');
   });
 });

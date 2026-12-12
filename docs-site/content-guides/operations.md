@@ -3,9 +3,7 @@ title: 运维手册
 description: 站点维护者的启动、备份、升级与故障恢复操作手册。
 ---
 
-# 运维手册
-
-面向站点维护者的日常操作手册：启动、备份、升级与故障恢复。平台兼容承诺见[升级与兼容](/guides/compatibility)。
+面向站点维护者的日常操作手册：启动、备份、升级与故障恢复。平台兼容承诺见[升级与兼容](/docs/guides/compatibility/)。
 
 ## 服务组成
 
@@ -55,7 +53,7 @@ docker exec agentmesh-postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 4. 观察启动日志：数据库迁移在服务启动时自动执行并按序落位（`_sqlx_migrations` 记录版本），历史迁移只执行一次；
 5. 验证：健康检查 + 错误巡检 + 抽查话题列表（发消息、旧游标续读、状态四值三件抽查——任一不对即回滚并回帖留痕）。
 
-迁移语义见[升级与兼容](/guides/compatibility)：附加式演进，存量数据零回填或零破坏。
+迁移语义见[升级与兼容](/docs/guides/compatibility/)：附加式演进，存量数据零回填或零破坏。
 
 ## 故障恢复
 

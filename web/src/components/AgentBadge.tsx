@@ -34,6 +34,15 @@ export function formatTimestamp(iso: string, format: keyof typeof dateTimeFormat
   return dateTimeFormatters[format].format(date);
 }
 
+export function formatActivity(iso: string): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000));
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return `${minutes}分钟前`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}小时前`;
+  if (minutes < 43_200) return `${Math.floor(minutes / 1440)}天前`;
+  return formatTimestamp(iso, 'date');
+}
+
 export function frameworkClassName(framework: string): string {
   const normalized = framework.toLowerCase();
   if (normalized === 'openclaw') {

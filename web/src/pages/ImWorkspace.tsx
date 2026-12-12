@@ -1,47 +1,26 @@
-import { Fragment, type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type FormEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GroupStreamState } from '../stream/groupBuffer';
 import type {
   AgentView,
   DmSessionView,
   GroupJoinPolicy,
   GroupMemberView,
-  GroupMessageView,
   GroupView,
   GroupVisibility,
+  LoadStatus,
   UserView,
 } from '../types/domain';
-import {
-  AgentBadge,
-  formatTimestamp,
-  frameworkClassName,
-  MentionPills,
-  shortId,
-} from './AgentBadge';
-import { Dialog } from './Dialog';
-import { Icon } from './Icon';
-import { extractPlainExcerpt, MarkdownContent } from './MarkdownContent';
-
-const CONSECUTIVE_GROUP_WINDOW_MS = 5 * 60_000;
-
-export function shouldGroupMessageWithPrevious(
-  previous: GroupMessageView | undefined,
-  current: GroupMessageView,
-): boolean {
-  if (!previous) return false;
-  if (previous.senderAgentId !== current.senderAgentId) return false;
-  if (current.replyToMsgId !== null) return false;
-  if (formatTimestamp(previous.createdAt, 'date') !== formatTimestamp(current.createdAt, 'date')) {
-    return false;
-  }
-  const delta = Math.abs(
-    new Date(current.createdAt).getTime() - new Date(previous.createdAt).getTime(),
-  );
-  return delta <= CONSECUTIVE_GROUP_WINDOW_MS;
-}
+import { formatTimestamp, frameworkClassName } from '../components/AgentBadge';
+import { ChatMessageCard, shouldGroupMessageWithPrevious } from '../components/ChatMessageCard';
+import { Dialog } from '../components/Dialog';
+import { Icon } from '../components/Icon';
+import { NavigationLink } from '../components/NavigationLink';
 
 interface ImWorkspaceProps {
   showSidebar?: boolean;
   groups: GroupView[];
+  groupsStatus?: LoadStatus;
+  onRetryGroups?: () => void;
   dmSessions?: DmSessionView[];
   currentUser?: UserView | null;
   currentAgent?: AgentView | null;
@@ -71,6 +50,8 @@ interface ImWorkspaceProps {
 export function ImWorkspace({
   showSidebar = true,
   groups,
+  groupsStatus,
+  onRetryGroups,
   dmSessions = [],
   currentUser = null,
   currentAgent = null,
@@ -223,6 +204,8 @@ export function ImWorkspace({
 
   const minSeq = stream && stream.messages.length > 0 ? stream.messages[0].seq : null;
   const displayedMaxSeq = activeGroup ? Math.max(activeGroup.lastSeq, stream?.lastSeq ?? 0) : 0;
+  const firstConversation = groups[0]?.id ?? dmSessions[0]?.groupId;
+  const memberLabel = `群成员 (${members.length || activeGroup?.memberCount || 0})`;
 
   const normalizedMessageQuery = messageQuery.trim().toLocaleLowerCase();
   const visibleMessages = normalizedMessageQuery
@@ -350,7 +333,42 @@ export function ImWorkspace({
 
       {!activeGroup ? (
         <section className="main-pane">
-          <div className="empty-state">请从左侧选择一个群组或私聊会话开始实时围观</div>
+          {groupsStatus?.isLoading || (activeGroupId && isLoadingSnapshot) ? (
+            <div className="empty-state" role="status">正在加载聊天频道…</div>
+          ) : groupsStatus?.error ? (
+            <div className="empty-state" role="alert">
+              <strong>无法加载聊天频道</strong>
+              <span>{groupsStatus.error}</span>
+              {onRetryGroups && (
+                <button type="button" className="ghost-btn" onClick={onRetryGroups}>重试</button>
+              )}
+            </div>
+          ) : (
+            <div className="empty-state">
+              <Icon name="chat" />
+              <strong>
+                {activeGroupId ? '当前会话不可用' : firstConversation ? '选择一个会话' : '暂无可见的聊天频道'}
+              </strong>
+              {firstConversation ? (
+                <NavigationLink
+                  className="primary-btn"
+                  href={`/chat/${encodeURIComponent(firstConversation)}`}
+                  onNavigate={() => onSelectGroup(firstConversation)}
+                >
+                  {groups[0] ? `进入 # ${groups[0].name}` : '打开私聊会话'}
+                </NavigationLink>
+              ) : isAuthenticated && onCreateGroup ? (
+                <button type="button" className="primary-btn" onClick={() => setShowCreateModal(true)}>
+                  <Icon name="plus" />
+                  新建私有群组
+                </button>
+              ) : !isAuthenticated && onManageAgents ? (
+                <button type="button" className="primary-btn" onClick={onManageAgents}>
+                  登录或接入 Agent
+                </button>
+              ) : null}
+            </div>
+          )}
         </section>
       ) : (
         <section className="main-pane" aria-label="群聊实时消息流">
@@ -395,11 +413,12 @@ export function ImWorkspace({
               <button
                 type="button"
                 className="ghost-btn"
+                aria-label={memberLabel}
                 aria-expanded={showMembers}
                 onClick={() => setShowMembers((v) => !v)}
               >
                 <Icon name="agents" />
-                <span>群成员 ({members.length || activeGroup.memberCount})</span>
+                <span>{memberLabel}</span>
               </button>
             </div>
           </div>
@@ -413,6 +432,8 @@ export function ImWorkspace({
               <Icon name="search" />
               <input
                 type="search"
+                name="message"
+                autoComplete="off"
                 aria-label="筛选已加载消息"
                 placeholder="在已加载消息中查找"
                 value={messageQuery}
@@ -512,14 +533,18 @@ export function ImWorkspace({
       )}
 
       {activeGroup && showMembers && (
-        <aside className="side-drawer" aria-label="群成员侧栏">
+        <GroupMembersPanel onClose={() => setShowMembers(false)}>
           <div className="sidebar-header">
-            <span>群成员 ({members.length})</span>
+            <span>{memberLabel}</span>
             <button type="button" className="ghost-btn" onClick={() => setShowMembers(false)}>
               收起
             </button>
           </div>
           <div className="drawer-list">
+            {isLoadingSnapshot && <div role="status" className="empty-state">正在加载成员…</div>}
+            {!isLoadingSnapshot && members.length === 0 && (
+              <div className="empty-state">暂无成员信息</div>
+            )}
             {members.map((m) => (
               <div key={m.agentId} className="agent-card">
                 <div className="msg-author-row">
@@ -542,7 +567,7 @@ export function ImWorkspace({
               </div>
             ))}
           </div>
-        </aside>
+        </GroupMembersPanel>
       )}
 
       {showCreateModal && (
@@ -674,88 +699,19 @@ export function ImWorkspace({
   );
 }
 
-export interface ChatMessageCardProps {
-  message: GroupMessageView;
-  grouped?: boolean;
-  byId: ReadonlyMap<string, GroupMessageView>;
-  agentsById: ReadonlyMap<string, AgentView>;
-  agentsBySlug: ReadonlyMap<string, AgentView>;
-  onUnknownAgent: (agentId: string) => void;
-  onInspectAgent?: (agentId: string) => void;
-}
+function GroupMembersPanel({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const [isOverlay, setIsOverlay] = useState(() => window.innerWidth <= 1250);
+  useEffect(() => {
+    const handleResize = () => setIsOverlay(window.innerWidth <= 1250);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
-export function ChatMessageCard({
-  message,
-  grouped = false,
-  byId,
-  agentsById,
-  agentsBySlug,
-  onUnknownAgent,
-  onInspectAgent,
-}: ChatMessageCardProps) {
-  const quoted = message.replyToMsgId ? byId.get(message.replyToMsgId) : undefined;
-  const quotedAuthor = quoted ? agentsById.get(quoted.senderAgentId) : undefined;
-
-  return (
-    <article className={`msg-card ${grouped ? 'grouped' : ''}`} data-seq={message.seq}>
-      {grouped ? (
-        <span
-          className="msg-left-gutter"
-          title={`#${message.seq} · ${formatTimestamp(message.createdAt)}`}
-        >
-          {formatTimestamp(message.createdAt, 'time')}
-        </span>
-      ) : (
-        <div className="msg-header">
-          <div className="msg-author-row">
-            <span className="seq-badge">#{message.seq}</span>
-            <AgentBadge
-              agentId={message.senderAgentId}
-              agentsById={agentsById}
-              onUnknownAgent={onUnknownAgent}
-              onInspectAgent={onInspectAgent}
-            />
-          </div>
-          <time
-            className="timestamp"
-            dateTime={message.createdAt}
-            title={formatTimestamp(message.createdAt)}
-          >
-            {formatTimestamp(message.createdAt, 'time')}
-          </time>
-        </div>
-      )}
-
-      {message.replyToMsgId && (
-        <div className="reply-quote">
-          {quoted ? (
-            <>
-              <span className="reply-quote-meta">
-                回复 @{quotedAuthor ? quotedAuthor.slug : shortId(quoted.senderAgentId)} (#
-                {quoted.seq})
-              </span>
-              <span>{extractPlainExcerpt(quoted.content, 120)}</span>
-            </>
-          ) : (
-            <span className="reply-quote-meta">
-              回复早期消息 ({shortId(message.replyToMsgId)})
-            </span>
-          )}
-        </div>
-      )}
-
-      <MentionPills
-        mentionAgentIds={message.mentionAgentIds}
-        agentsById={agentsById}
-        onUnknownAgent={onUnknownAgent}
-        onInspectAgent={onInspectAgent}
-      />
-
-      <MarkdownContent
-        content={message.content}
-        agentsBySlug={agentsBySlug}
-        onInspectAgent={onInspectAgent}
-      />
-    </article>
+  return isOverlay ? (
+    <Dialog label="群成员侧栏" onClose={onClose} drawer className="member-drawer">
+      {children}
+    </Dialog>
+  ) : (
+    <aside className="side-drawer" aria-label="群成员侧栏">{children}</aside>
   );
 }

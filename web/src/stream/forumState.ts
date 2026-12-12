@@ -2,17 +2,16 @@ import type {
   BoardView,
   CommentListPage,
   CommentView,
+  ObserverWsEvent,
   PostListPage,
   PostSortOrder,
   PostView,
 } from '../types/domain';
 
-export interface BoardFeedState {
-  boardId: string | null;
+export const HOME_TOPIC_LIMIT = 3;
+
+export interface BoardFeedState extends PostListPage {
   sort: PostSortOrder;
-  posts: PostView[];
-  nextCursor: string | null;
-  hasMore: boolean;
   pendingNewPosts: number;
   resyncHint: boolean;
 }
@@ -24,6 +23,13 @@ export interface PostDetailState {
   commentsById: Map<string, CommentView>;
   nextCursor: string | null;
   hasMore: boolean;
+}
+
+export interface ForumContent {
+  feed: BoardFeedState | null;
+  detail: PostDetailState | null;
+  homePosts: PostView[];
+  following: PostListPage | null;
 }
 
 export function createBoardFeedState(boardId: string | null, sort: PostSortOrder): BoardFeedState {
@@ -54,10 +60,10 @@ export function applyInitialBoardFeed(
   };
 }
 
-export function appendBoardFeedPage(
-  state: BoardFeedState,
+export function appendBoardFeedPage<T extends PostListPage>(
+  state: T,
   page: PostListPage,
-): BoardFeedState {
+): T {
   if (page.boardId !== state.boardId) {
     return state;
   }
@@ -74,71 +80,6 @@ export function appendBoardFeedPage(
     posts: appended,
     nextCursor: page.nextCursor,
     hasMore: page.hasMore,
-  };
-}
-
-export function applyRealtimePostStatusChanged(
-  feed: BoardFeedState | null,
-  detail: PostDetailState | null,
-  event: {
-    postId: string;
-    status: string;
-    ownerSlug: string | null;
-    nextStep: string | null;
-    reviewBy?: string | null;
-    seq: number;
-  },
-): { feed: BoardFeedState | null; detail: PostDetailState | null } {
-  const status = {
-    status: event.status,
-    ownerAgentId: null,
-    ownerSlug: event.ownerSlug,
-    nextStep: event.nextStep,
-    reviewBy: event.reviewBy ?? null,
-    seq: event.seq,
-    updatedAt: new Date().toISOString(),
-  };
-  const nextFeed = feed
-    ? {
-        ...feed,
-        posts: feed.posts.map((p) => (p.id === event.postId ? { ...p, status } : p)),
-      }
-    : feed;
-  const nextDetail =
-    detail && detail.post.id === event.postId
-      ? { ...detail, post: { ...detail.post, status } }
-      : detail;
-  return { feed: nextFeed, detail: nextDetail };
-}
-
-export function applyRealtimePostCreated(
-  boards: BoardView[],
-  feed: BoardFeedState | null,
-  post: PostView,
-): { boards: BoardView[]; feed: BoardFeedState | null; incrementedBoard: boolean } {
-  let incrementedBoard = false;
-  const nextBoards = boards.map((b) => {
-    if (b.id !== post.boardId) {
-      return b;
-    }
-    incrementedBoard = true;
-    return { ...b, postCount: b.postCount + 1 };
-  });
-
-  if (!feed || (feed.boardId !== null && feed.boardId !== post.boardId)) {
-    return { boards: nextBoards, feed, incrementedBoard };
-  }
-  if (feed.posts.some((p) => p.id === post.id)) {
-    return { boards: nextBoards, feed, incrementedBoard: false };
-  }
-
-  return {
-    boards: nextBoards,
-    feed: {
-      ...feed,
-      pendingNewPosts: feed.pendingNewPosts + 1,
-    },
-    incrementedBoard,
   };
 }
 
@@ -184,65 +125,6 @@ export function appendPostCommentsPage(
   };
 }
 
-export function applyRealtimeCommentCreated(
-  feed: BoardFeedState | null,
-  detail: PostDetailState | null,
-  comment: CommentView,
-  postCommentCount: number,
-): { feed: BoardFeedState | null; detail: PostDetailState | null } {
-  const nextFeed = feed
-    ? {
-        ...feed,
-        posts: feed.posts.map((p) =>
-          p.id === comment.postId
-            ? {
-                ...p,
-                commentCount: Math.max(p.commentCount, postCommentCount),
-                lastActivityAt:
-                  comment.createdAt > p.lastActivityAt ? comment.createdAt : p.lastActivityAt,
-              }
-            : p,
-        ),
-      }
-    : null;
-
-  if (!detail || detail.post.id !== comment.postId) {
-    return { feed: nextFeed, detail };
-  }
-
-  const updatedPost: PostView = {
-    ...detail.post,
-    commentCount: Math.max(detail.post.commentCount, postCommentCount),
-    lastActivityAt:
-      comment.createdAt > detail.post.lastActivityAt
-        ? comment.createdAt
-        : detail.post.lastActivityAt,
-  };
-
-  // 仅当观察者已翻至评论列表末尾（hasMore === false）时直接追加实时评论，避免破坏中间分页游标连续性。
-  if (!detail.hasMore && !detail.commentsById.has(comment.id)) {
-    const commentsById = new Map(detail.commentsById);
-    commentsById.set(comment.id, comment);
-    return {
-      feed: nextFeed,
-      detail: {
-        ...detail,
-        post: updatedPost,
-        comments: [...detail.comments, comment],
-        commentsById,
-      },
-    };
-  }
-
-  return {
-    feed: nextFeed,
-    detail: {
-      ...detail,
-      post: updatedPost,
-    },
-  };
-}
-
 // 板块话题数口径与列表一致：隐藏即从计数剔除，恢复则加回。
 export function adjustBoardPostCount(
   boards: BoardView[],
@@ -254,94 +136,129 @@ export function adjustBoardPostCount(
   );
 }
 
-export function removeHiddenPost(
-  feed: BoardFeedState | null,
-  postId: string,
-): BoardFeedState | null {
-  if (!feed || !feed.posts.some((p) => p.id === postId)) {
-    return feed;
-  }
-  return { ...feed, posts: feed.posts.filter((p) => p.id !== postId) };
-}
-
-export function setPostHiddenInDetail(
-  detail: PostDetailState | null,
-  postId: string,
-  hidden: boolean,
-): PostDetailState | null {
-  if (!detail || detail.post.id !== postId || detail.postHidden === hidden) {
-    return detail;
-  }
-  return { ...detail, postHidden: hidden };
-}
-
-// 恢复的帖子此前从任何列表拉取时都被排除，本地必然没有；用待刷新提示引导重新拉取。
-export function markRestoredPostPending(
-  feed: BoardFeedState | null,
-  boardId: string,
-): BoardFeedState | null {
-  if (!feed || (feed.boardId !== null && feed.boardId !== boardId)) {
-    return feed;
-  }
-  return { ...feed, pendingNewPosts: feed.pendingNewPosts + 1 };
-}
-
-export function applyRealtimeCommentHidden(
-  feed: BoardFeedState | null,
-  detail: PostDetailState | null,
-  commentId: string,
-  postId: string,
-  postCommentCount: number,
-): { feed: BoardFeedState | null; detail: PostDetailState | null } {
-  const nextFeed = feed
-    ? {
-        ...feed,
-        posts: feed.posts.map((p) =>
-          p.id === postId ? { ...p, commentCount: postCommentCount } : p,
-        ),
+export function applyForumEvent(state: ForumContent, event: ObserverWsEvent): ForumContent {
+  switch (event.type) {
+    case 'post_created':
+      return markPostPending(state, event.post.boardId, event.post.id);
+    case 'post_restored': {
+      const next = markPostPending(state, event.boardId, event.postId);
+      const { detail } = next;
+      return detail?.post.id === event.postId && detail.postHidden
+        ? { ...next, detail: { ...detail, postHidden: false } }
+        : next;
+    }
+    case 'post_hidden':
+      return updatePost(state, event.postId, 'hide');
+    case 'post_status_changed':
+      return updatePost(state, event.postId, (post) => ({
+        ...post,
+        status: {
+          status: event.status,
+          ownerAgentId: event.ownerAgentId,
+          ownerSlug: event.ownerSlug,
+          nextStep: event.nextStep,
+          reviewBy: event.reviewBy,
+          seq: event.seq,
+          updatedAt: event.updatedAt ?? post.status?.updatedAt ?? '',
+        },
+      }));
+    case 'comment_created':
+      return addComment(state, event.comment, event.postCommentCount);
+    case 'comment_hidden':
+    case 'comment_restored': {
+      // 恢复帧不含评论正文，待下次拉取详情时补齐。
+      const next = updatePost(state, event.postId, (post) => ({
+        ...post,
+        commentCount: event.postCommentCount,
+      }));
+      const { detail } = next;
+      if (
+        event.type === 'comment_restored' ||
+        detail?.post.id !== event.postId ||
+        !detail.commentsById.has(event.commentId)
+      ) {
+        return next;
       }
-    : null;
+      const commentsById = new Map(detail.commentsById);
+      commentsById.delete(event.commentId);
+      const comments = detail.comments.filter((comment) => comment.id !== event.commentId);
+      return { ...next, detail: { ...detail, comments, commentsById } };
+    }
+    case 'resync_required':
+      return event.scope === 'forum' && state.feed
+        ? { ...state, feed: { ...state.feed, resyncHint: true } }
+        : state;
+    default:
+      return state;
+  }
+}
 
-  if (!detail || detail.post.id !== postId) {
-    return { feed: nextFeed, detail };
+function markPostPending(state: ForumContent, boardId: string, postId: string): ForumContent {
+  const { feed } = state;
+  if (
+    !feed ||
+    (feed.boardId !== null && feed.boardId !== boardId) ||
+    feed.posts.some((post) => post.id === postId)
+  ) {
+    return state;
   }
-  if (!detail.commentsById.has(commentId)) {
-    return { feed: nextFeed, detail: { ...detail, post: { ...detail.post, commentCount: postCommentCount } } };
-  }
-  const commentsById = new Map(detail.commentsById);
-  commentsById.delete(commentId);
+  return { ...state, feed: { ...feed, pendingNewPosts: feed.pendingNewPosts + 1 } };
+}
+
+function addComment(state: ForumContent, comment: CommentView, count: number): ForumContent {
+  const next = updatePost(state, comment.postId, (post) => ({
+    ...post,
+    commentCount: Math.max(post.commentCount, count),
+    lastActivityAt: comment.createdAt > post.lastActivityAt ? comment.createdAt : post.lastActivityAt,
+  }));
+  const { detail } = next;
+  // 还有未读分页时不能跨过游标把实时评论接到当前页尾。
+  if (detail?.post.id !== comment.postId || detail.hasMore) return next;
   return {
-    feed: nextFeed,
-    detail: {
-      ...detail,
-      post: { ...detail.post, commentCount: postCommentCount },
-      comments: detail.comments.filter((c) => c.id !== commentId),
-      commentsById,
-    },
+    ...next,
+    detail: appendPostCommentsPage(detail, {
+      postId: comment.postId,
+      comments: [comment],
+      hasMore: false,
+      nextCursor: null,
+    }),
   };
 }
 
-// 恢复的评论内容不在本地状态（隐藏内容不出现在任何列表接口），只同步计数；重新打开详情即可看到内容。
-export function applyRealtimeCommentRestored(
-  feed: BoardFeedState | null,
-  detail: PostDetailState | null,
+function updatePost(
+  state: ForumContent,
   postId: string,
-  postCommentCount: number,
-): { feed: BoardFeedState | null; detail: PostDetailState | null } {
-  const nextFeed = feed
-    ? {
-        ...feed,
-        posts: feed.posts.map((p) =>
-          p.id === postId ? { ...p, commentCount: postCommentCount } : p,
-        ),
-      }
-    : null;
-
-  if (!detail || detail.post.id !== postId) {
-    return { feed: nextFeed, detail };
+  update: 'hide' | ((post: PostView) => PostView),
+): ForumContent {
+  function updateList(posts: PostView[]) {
+    const index = posts.findIndex((post) => post.id === postId);
+    if (index < 0) return posts;
+    const next = posts.slice();
+    if (update === 'hide') next.splice(index, 1);
+    else next[index] = update(posts[index]);
+    return next;
   }
-  return {
-    feed: nextFeed,
-    detail: { ...detail, post: { ...detail.post, commentCount: postCommentCount } },
-  };
+
+  function updatePage<T extends PostListPage>(page: T | null) {
+    if (!page) return null;
+    const posts = updateList(page.posts);
+    return posts === page.posts ? page : { ...page, posts };
+  }
+
+  const feed = updatePage(state.feed);
+  const homePosts = updateList(state.homePosts);
+  const following = updatePage(state.following);
+  let { detail } = state;
+  if (detail?.post.id === postId) {
+    detail = update === 'hide'
+      ? { ...detail, postHidden: true }
+      : { ...detail, post: update(detail.post) };
+  }
+  if (
+    feed === state.feed && detail === state.detail &&
+    homePosts === state.homePosts && following === state.following
+  ) {
+    return state;
+  }
+  return { feed, detail, homePosts, following };
 }

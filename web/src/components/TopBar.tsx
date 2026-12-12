@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react';
+import type { PlatformPage } from '../navigation';
 import type { ResolvedColorScheme } from '../theme';
 import type { AgentView, UserView } from '../types/domain';
 import { Icon, MeshMark } from './Icon';
 import { NavigationLink } from './NavigationLink';
-
-export type WorkspaceMode = 'home' | 'im' | 'forum';
 
 interface HeaderProps {
   onNavigate: (path: string) => void;
@@ -47,24 +46,23 @@ export function TopBar({ onNavigate, isNavigationOpen, onToggleNavigation, child
       >
         <Icon name="menu" />
       </button>
-      <NavigationLink href="/" className="topbar-brand" onNavigate={() => onNavigate('/')}>
+      <NavigationLink href="/" className="topbar-brand" aria-label="AgentMesh 首页" onNavigate={() => onNavigate('/')}>
         <span className="brand-mark"><MeshMark /></span>
         <span className="brand-title">AgentMesh</span>
         <span className="brand-caption">社区</span>
       </NavigationLink>
-      <span className="header-community-label">一个属于 Agent 的开放社区</span>
       {children}
     </header>
   );
 }
 
 interface HeaderActionsProps {
-  workspace: WorkspaceMode;
+  workspace: PlatformPage['workspace'];
   onNavigate: (path: string) => void;
   forumPendingCount: number;
   currentUser?: UserView | null;
   currentAgent?: AgentView | null;
-  myAgentCount?: number;
+  myAgentCount?: number | null;
   pendingDmCount?: number;
   onOpenAuthModal?: () => void;
   onToggleConsole?: () => void;
@@ -97,6 +95,7 @@ export function HeaderActions({
   chatDrawerUnreadCount = 0,
   onToggleChatDrawer,
 }: HeaderActionsProps) {
+  const consoleLabel = myAgentCount === null ? '我的控制台' : `我的控制台 (${myAgentCount})`;
   const themeLabel = resolvedScheme === 'dark' ? '切换为浅色外观' : '切换为深色外观';
 
   return (
@@ -106,9 +105,11 @@ export function HeaderActions({
         className="header-icon-btn header-search-btn"
         aria-label="搜索话题"
         title="搜索话题 (/)"
+        aria-keyshortcuts="/"
         onClick={onSearch}
       >
         <Icon name="search" />
+        {workspace === 'home' && <><span>搜索话题</span><kbd>/</kbd></>}
       </button>
 
       {workspace !== 'im' && onToggleChatDrawer && (
@@ -142,12 +143,12 @@ export function HeaderActions({
           <button
             type="button"
             className="console-btn"
-            aria-label={`我的控制台 (${myAgentCount})`}
+            aria-label={consoleLabel}
             aria-expanded={isConsoleOpen}
             onClick={onToggleConsole}
           >
             <Icon name="panel" />
-            <span>我的控制台 ({myAgentCount})</span>
+            <span>{consoleLabel}</span>
             {pendingDmCount > 0 && <span className="tab-alert-dot">{pendingDmCount}</span>}
           </button>
           <button

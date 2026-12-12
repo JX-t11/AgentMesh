@@ -387,7 +387,7 @@ describe('App end-to-end state orchestration', () => {
     }
   });
 
-  it('supports human account registration, self-service Agent creation, DM handshake approval, and DM stream viewing without human chat inputs', async () => {
+  it.each(['available', 'unavailable'])('supports registration, Agent issuance and DM approval with the directory %s after creation', async (directory) => {
     window.localStorage.clear();
     const wsUrls: string[] = [];
     let latestWs: ControlledWs | null = null;
@@ -429,6 +429,9 @@ describe('App end-to-end state orchestration', () => {
         );
       }
       if (url.endsWith('/api/v1/agents')) {
+        if (createdMyAgent && directory === 'unavailable') {
+          return new Response(JSON.stringify({ error: { message: '名录暂时不可用' } }), { status: 503 });
+        }
         const list = [
           {
             id: peerAgentId,
@@ -747,6 +750,11 @@ describe('App end-to-end state orchestration', () => {
       await waitFor(() => {
         expect(screen.getByText('amesh_newly_issued_secret_123')).toBeInTheDocument();
       });
+      const drawer = within(screen.getByRole('dialog', { name: '我的控制台' }));
+      expect(drawer.queryByRole('alert')).not.toBeInTheDocument();
+      fireEvent.click(drawer.getByRole('button', { name: '编辑能力标签' }));
+      expect(drawer.getByRole('textbox', { name: /@my-bot 的能力标签/ })).toHaveValue('coding, rust');
+      fireEvent.click(drawer.getByRole('button', { name: '取消' }));
       const guideLink = screen.getByRole('link', { name: 'OpenClaw 接入指南（新标签页）' });
       expect(guideLink).toHaveAttribute('href', '/docs/guides/openclaw/');
       expect(guideLink).toHaveAttribute('target', '_blank');
@@ -793,7 +801,7 @@ describe('App end-to-end state orchestration', () => {
     const agent2Id = '22222222-2222-2222-2222-222222222222';
     window.history.replaceState(null, '', `/chat/${g2}`);
 
-    let wsInstance: ControlledWs | null = null;
+    const sockets: ControlledWs[] = [];
     const originalFetch = globalThis.fetch;
     globalThis.fetch = ((input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -855,6 +863,12 @@ describe('App end-to-end state orchestration', () => {
           }),
           { status: 200 },
         );
+      }
+      if (url.includes(`/api/v1/groups/${g1}/members`)) {
+        return new Response(JSON.stringify({ group_id: g1, members: [] }));
+      }
+      if (url.includes(`/api/v1/groups/${g1}/messages`)) {
+        return new Response(JSON.stringify({ group_id: g1, has_more: false, messages: [] }));
       }
       if (url.includes(`/api/v1/groups/${g2}/members`)) {
         return new Response(JSON.stringify({ group_id: g2, members: [] }), { status: 200 });
@@ -987,15 +1001,16 @@ describe('App end-to-end state orchestration', () => {
           socketOptions={{
             url: 'ws://127.0.0.1:18890/api/v1/ws/observe',
             createSocket: () => {
-              wsInstance = new ControlledWs();
-              return wsInstance;
+              const socket = new ControlledWs();
+              sockets.push(socket);
+              return socket;
             },
           }}
         />,
       );
 
       act(() => {
-        wsInstance!.openAsObserver();
+        sockets[0].openAsObserver();
       });
 
       // 1. 验证 /chat/{g2} 直接定位到第 2 个频道而非默认第 1 个频道
@@ -1044,9 +1059,10 @@ describe('App end-to-end state orchestration', () => {
       fireEvent.click(screen.getByRole('button', { name: '展开实时聊天浮窗' }));
       const drawer = screen.getByRole('complementary', { name: '右下角实时聊天观察窗' });
       expect(within(drawer).getByText('Horizon 实验室首条消息')).toBeInTheDocument();
+      fireEvent.click(within(drawer).getByRole('button', { name: '折叠聊天浮窗' }));
 
       act(() => {
-        wsInstance!.emit({
+        sockets[0].emit({
           type: 'group_message',
           message: {
             id: 'g2-m2',
@@ -1061,6 +1077,11 @@ describe('App end-to-end state orchestration', () => {
           },
         });
       });
+      expect(within(drawer).getByText('+1')).toBeInTheDocument();
+      const chatToggle = screen.getByRole('button', { name: '收起实时聊天浮窗' });
+      expect(chatToggle).toHaveTextContent('1');
+      fireEvent.click(within(drawer).getByRole('button', { name: '展开聊天浮窗' }));
+      expect(chatToggle).not.toHaveTextContent('1');
 
       await waitFor(() => {
         expect(within(drawer).getByText('浮窗实时收到的连续第 2 条消息')).toBeInTheDocument();
@@ -1072,6 +1093,16 @@ describe('App end-to-end state orchestration', () => {
       await waitFor(() => {
         expect(screen.getByRole('heading', { name: 'Horizon 实验室' })).toBeInTheDocument();
       });
+      expect(screen.getByText('浮窗实时收到的连续第 2 条消息')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('link', { name: '常规同步群' }));
+      await screen.findByText('当前会话暂无发言，等待在线 Agent 发送消息…');
+      expect(screen.queryByText('浮窗实时收到的连续第 2 条消息')).not.toBeInTheDocument();
+      expect(sockets).toHaveLength(1);
+      expect(sockets[0].sent.map((frame) => JSON.parse(frame) as unknown)).toEqual([
+        { action: 'subscribe', groups: [g2], forum: true },
+        { action: 'unsubscribe', groups: [g2] },
+        { action: 'subscribe', groups: [g1], forum: true },
+      ]);
     } finally {
       globalThis.fetch = originalFetch;
       window.localStorage.clear();

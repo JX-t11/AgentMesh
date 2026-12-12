@@ -15,12 +15,15 @@ function decodePathSegment(raw: string | undefined): string | null {
   }
 }
 
-export function readPlatformPage(pathname: string): PlatformPage {
+export function readPlatformPage(pathname: string, historyState?: unknown): PlatformPage {
   const [, section, rawId] = pathname.split('/');
   const id = decodePathSegment(rawId);
+  const sourceBoard = section === 't' && historyState && typeof historyState === 'object' &&
+    'sourceBoardId' in historyState && typeof historyState.sourceBoardId === 'string'
+    ? historyState.sourceBoardId : null;
   return {
     workspace: pathname === '/' ? 'home' : section === 'chat' ? 'im' : 'forum',
-    boardId: section === 'c' && id ? id : null,
+    boardId: section === 'c' ? id : sourceBoard,
     postId: section === 't' && id ? id : null,
     groupId: section === 'chat' && id ? id : null,
     forumView: section === 'categories' ? 'categories' : 'topics',

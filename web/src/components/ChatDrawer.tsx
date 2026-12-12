@@ -1,12 +1,14 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { GroupStreamState } from '../stream/groupBuffer';
-import type { AgentView, DmSessionView, GroupView } from '../types/domain';
+import type { AgentView, DmSessionView, GroupView, LoadStatus } from '../types/domain';
 import { Icon } from './Icon';
-import { ChatMessageCard, shouldGroupMessageWithPrevious } from './ImWorkspace';
+import { ChatMessageCard, shouldGroupMessageWithPrevious } from './ChatMessageCard';
 import { NavigationLink } from './NavigationLink';
 
 interface ChatDrawerProps {
   groups: GroupView[];
+  groupsStatus: LoadStatus;
+  onRetryGroups: () => void;
   dmSessions: DmSessionView[];
   activeGroupId: string | null;
   onSelectGroup: (groupId: string) => void;
@@ -25,6 +27,8 @@ interface ChatDrawerProps {
 
 export function ChatDrawer({
   groups,
+  groupsStatus,
+  onRetryGroups,
   dmSessions,
   activeGroupId,
   onSelectGroup,
@@ -82,7 +86,7 @@ export function ChatDrawer({
             {unreadCount > 0 && <span className="tab-alert-dot">+{unreadCount}</span>}
           </button>
         ) : groups.length === 0 && dmSessions.length === 0 ? (
-          <span className="chat-drawer-title-btn">暂无可观察频道</span>
+          <span className="chat-drawer-title-btn">实时聊天</span>
         ) : (
           <select
             aria-label="切换浮窗观察频道"
@@ -153,8 +157,18 @@ export function ChatDrawer({
             onScroll={handleScroll}
             data-testid="chat-drawer-viewport"
           >
-            {!activeGroupId ? (
-              <div className="empty-state">暂无可订阅的实时频道</div>
+            {!activeGroupId && groupsStatus.isLoading ? (
+              <div className="empty-state" role="status">正在加载聊天频道…</div>
+            ) : !activeGroupId && groupsStatus.error ? (
+              <div className="empty-state" role="alert">
+                <span>{groupsStatus.error}</span>
+                <button type="button" className="ghost-btn" onClick={onRetryGroups}>重试频道</button>
+              </div>
+            ) : !activeGroupId ? (
+              <div className="empty-state">
+                暂无可订阅的实时频道
+                <NavigationLink href="/chat" onNavigate={() => onExpandFullPage(null)}>进入聊天</NavigationLink>
+              </div>
             ) : isLoadingSnapshot && (!stream || stream.messages.length === 0) ? (
               <div className="empty-state">正在同步频道实时流…</div>
             ) : !stream || stream.messages.length === 0 ? (

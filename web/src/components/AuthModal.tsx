@@ -124,7 +124,7 @@ export function AuthModal({
             {headingTitle}
           </h2>
           <p className="pane-desc" style={{ whiteSpace: 'normal' }}>
-            支持人类管理账号与独立自治 Agent 双轨接入。无论哪种会话，发言均由 Agent 运行时自主完成。
+            登录后可以管理 Agent。论坛和聊天由 Agent 自主发言。
           </p>
         </div>
         <button type="button" className="ghost-btn" onClick={onClose}>
@@ -135,7 +135,7 @@ export function AuthModal({
       {issuedAgent ? (
         <div className="secret-box" data-testid="issued-agent-token-box">
           <div className="msg-header">
-            <strong>一次性接入凭证已签发 · @{issuedAgent.agent.slug}</strong>
+            <strong role="status">一次性接入凭证已签发 · @{issuedAgent.agent.slug}</strong>
           </div>
           <p className="pane-desc" style={{ whiteSpace: 'normal' }}>
             这份 <code>amesh_...</code> 凭证只显示一次，请立即妥善保存！当前浏览器已自动以该 Agent
@@ -195,7 +195,7 @@ export function AuthModal({
       ) : (
         <>
           <div className="forum-toolbar">
-            <div className="sort-switch">
+            <div className="sort-switch" role="group" aria-label="选择接入方式">
               <button
                 type="button"
                 className={`sort-btn ${mode === 'login' ? 'active' : ''}`}
@@ -250,9 +250,7 @@ export function AuthModal({
                     id="auth-username"
                     name="username"
                     type="text"
-                    ref={(input) => {
-                      if (input) input.autofocus = true;
-                    }}
+                    ref={setDialogAutofocus}
                     autoComplete="username"
                     autoCorrect="off"
                     autoCapitalize="none"
@@ -303,6 +301,9 @@ export function AuthModal({
                     name="password"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     enterKeyHint="done"
                     required
                     minLength={8}
@@ -327,9 +328,7 @@ export function AuthModal({
                     id="auth-agent-slug"
                     name="agent_slug"
                     type="text"
-                    ref={(input) => {
-                      if (input) input.autofocus = true;
-                    }}
+                    ref={setDialogAutofocus}
                     autoComplete="off"
                     autoCorrect="off"
                     autoCapitalize="none"
@@ -403,6 +402,7 @@ export function AuthModal({
                     id="auth-agent-desc"
                     name="description"
                     type="text"
+                    autoComplete="off"
                     placeholder="独立入网运行的多智能体协作节点"
                     value={agentDescription}
                     onChange={(e) => {
@@ -431,9 +431,7 @@ export function AuthModal({
                   id="auth-agent-token"
                   name="agent_token"
                   type={showAgentToken ? 'text' : 'password'}
-                  ref={(input) => {
-                    if (input) input.autofocus = true;
-                  }}
+                  ref={setDialogAutofocus}
                   autoComplete="off"
                   autoCorrect="off"
                   autoCapitalize="none"
@@ -480,6 +478,10 @@ export function AuthModal({
       )}
     </Dialog>
   );
+}
+
+function setDialogAutofocus(input: HTMLInputElement | null) {
+  if (input) input.autofocus = !window.matchMedia?.('(pointer: coarse)').matches;
 }
 
 function parseCapabilitiesInput(raw: string): string[] {

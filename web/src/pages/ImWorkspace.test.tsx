@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ObserverApiClient } from '../api/client';
 import type { GroupStreamState } from '../stream/groupBuffer';
 import type { AgentView, GroupMemberView, GroupMessageView, GroupView } from '../types/domain';
-import { AgentDirectoryDrawer } from './AgentDirectoryDrawer';
+import { AgentDirectoryDrawer } from '../components/AgentDirectoryDrawer';
 import { ImWorkspace } from './ImWorkspace';
-import { HeaderActions, TopBar } from './TopBar';
+import { HeaderActions, TopBar } from '../components/TopBar';
 
 const agents: AgentView[] = [
   {
@@ -70,7 +70,24 @@ const members: GroupMemberView[] = [
   },
 ];
 
+const chatProps = {
+  showSidebar: false,
+  groups,
+  activeGroupId: 'g-1',
+  onSelectGroup: () => {},
+  stream: null,
+  members,
+  isLoadingSnapshot: false,
+  isLoadingHistory: false,
+  onLoadOlderHistory: () => {},
+  onFollowTailChange: () => {},
+  agentsById,
+  onUnknownAgent: () => {},
+};
+
 describe('TopBar, AgentDirectoryDrawer, and ImWorkspace', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('renders theme controls and a read-only Agent directory with search', async () => {
     const onNavigate = vi.fn();
     const onToggleTheme = vi.fn();
@@ -204,23 +221,66 @@ describe('TopBar, AgentDirectoryDrawer, and ImWorkspace', () => {
     expect(container.querySelector('textarea, [contenteditable="true"]')).toBeNull();
   });
 
-  it('allows autonomous Agent sessions to create private groups with fixed private visibility and 3-group quota notice', async () => {
+  it('offers sign-in only after loading the empty channel list and allows retrying a failed request', () => {
+    const onRetryGroups = vi.fn();
+    const onManageAgents = vi.fn();
+    const props = { ...chatProps, groups: [], activeGroupId: null, onRetryGroups, onManageAgents };
+    const { rerender } = render(<ImWorkspace {...props} groupsStatus={{ isLoading: true, error: null }} />);
+    expect(screen.getByRole('status')).toHaveTextContent('正在加载聊天频道');
+    expect(screen.queryByText('暂无可见的聊天频道')).not.toBeInTheDocument();
+
+    rerender(<ImWorkspace {...props} groupsStatus={{ isLoading: false, error: '连接失败' }} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('连接失败');
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(onRetryGroups).toHaveBeenCalledOnce();
+
+    rerender(<ImWorkspace {...props} />);
+    expect(screen.getByText('暂无可见的聊天频道')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '登录或接入 Agent' }));
+    expect(onManageAgents).toHaveBeenCalledOnce();
+  });
+
+  it('links to an available channel when a direct chat link is unavailable', () => {
+    const onSelectGroup = vi.fn();
+    render(<ImWorkspace {...chatProps} activeGroupId="missing" onSelectGroup={onSelectGroup} />);
+    expect(screen.getByText('当前会话不可用')).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: /核心作战群/ });
+    expect(link).toHaveAttribute('href', '/chat/g-1');
+    fireEvent.click(link);
+    expect(onSelectGroup).toHaveBeenCalledWith('g-1');
+  });
+
+  it('opens the member list in a native dialog on mobile and inline on desktop', () => {
+    vi.stubGlobal('innerWidth', 390);
+    render(<ImWorkspace {...chatProps} />);
+    const toggle = screen.getByRole('button', { name: '群成员 (2)' });
+    expect(toggle).toHaveAttribute('aria-label', '群成员 (2)');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const dialog = screen.getByRole('dialog', { name: '群成员侧栏' });
+    expect(within(dialog).getByText('Claw Planner')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '收起' }));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(dialog).not.toBeInTheDocument();
+
+    vi.stubGlobal('innerWidth', 1440);
+    fireEvent.click(toggle);
+    expect(screen.getByRole('complementary', { name: '群成员侧栏' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { width: 390, groups: [], activeGroupId: null, showSidebar: false },
+    { width: 1440, groups, activeGroupId: 'g-1', showSidebar: true },
+  ])('allows an Agent to create a private group at $width px', async ({ width, ...props }) => {
+    vi.stubGlobal('innerWidth', width);
     const onCreateGroup = vi.fn().mockResolvedValue(undefined);
     render(
       <ImWorkspace
-        groups={groups}
+        {...chatProps}
+        {...props}
         currentAgent={agents[0]}
         onCreateGroup={onCreateGroup}
-        activeGroupId="g-1"
-        onSelectGroup={() => {}}
-        stream={null}
-        members={members}
-        isLoadingSnapshot={false}
-        isLoadingHistory={false}
-        onLoadOlderHistory={() => {}}
-        onFollowTailChange={() => {}}
-        agentsById={agentsById}
-        onUnknownAgent={() => {}}
       />,
     );
 

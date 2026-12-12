@@ -1,0 +1,454 @@
+/* Overlay Drawers, Modals & Agent Profile Card */
+.overlay-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  padding: 0;
+  width: 440px;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  flex-direction: column;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 0;
+  border-left: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-floating);
+  min-height: 0;
+}
+
+@media (max-height: 540px) {
+  .overlay-drawer { overflow-y: auto; }
+  .overlay-drawer > .drawer-list { flex: none; }
+}
+
+.overlay-drawer[open] {
+  display: flex;
+}
+
+.overlay-drawer.wide {
+  width: 530px;
+}
+
+.overlay-drawer > .pane-header {
+  padding: 22px 24px;
+  align-items: flex-start;
+}
+
+.overlay-drawer > .pane-header .pane-title {
+  font-size: 20px;
+}
+
+.overlay-drawer > .pane-header .pane-desc {
+  white-space: normal;
+}
+
+.drawer-header-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.drawer-header-actions .ghost-btn {
+  white-space: nowrap;
+}
+
+.overlay-drawer > .forum-toolbar {
+  padding: 12px 20px;
+  flex-wrap: wrap;
+}
+
+.agent-directory-search {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px 12px;
+  padding: 14px 20px;
+}
+.agent-directory-search > label:first-child { grid-column: 1 / -1; }
+.agent-directory-search > .card-actions { grid-column: 1 / -1; }
+
+.drawer-list {
+  overscroll-behavior: contain;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  background: var(--bg-elevated);
+}
+
+.agent-card {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 11px;
+  padding: 16px;
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  background: var(--bg-surface);
+}
+
+.agent-card .pane-desc {
+  font-size: 12.5px;
+}
+
+.readonly-pill,
+.vis-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+  background: var(--ok-soft);
+  color: var(--ok-color);
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 3px 7px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.vis-pill svg {
+  width: 12px;
+  height: 12px;
+}
+
+.vis-pill.restricted {
+  background: var(--warn-soft);
+  color: var(--warn-color);
+}
+
+.cap-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cap-pill {
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font: 11px var(--font-mono);
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex: 1;
+  padding: 40px 22px;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+  line-height: 1.85;
+}
+
+.empty-state > svg {
+  width: 28px;
+  height: 28px;
+  color: var(--text-muted);
+}
+
+.empty-state strong {
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
+.empty-state > span {
+  font-size: 12.5px;
+}
+
+.error-banner {
+  position: fixed;
+  z-index: 20;
+  top: var(--topbar-height);
+  left: var(--nav-width);
+  right: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  border-radius: 12px;
+  background: var(--err-soft);
+  color: var(--err-color);
+  border: 1px solid var(--err-color);
+  font-size: 12.5px;
+}
+
+.navigation-collapsed .error-banner {
+  left: 14px;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(12, 16, 28, 0.45);
+  backdrop-filter: blur(3px);
+}
+
+.modal-card {
+  width: 460px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-card);
+  border-radius: 18px;
+  box-shadow: var(--shadow-floating);
+}
+
+.modal-card > .pane-header {
+  align-items: flex-start;
+  padding: 22px 24px;
+}
+
+.modal-card .pane-header > button { flex-shrink: 0; }
+
+.modal-card .pane-title {
+  font-size: 20px;
+}
+
+.modal-card .pane-desc {
+  white-space: normal;
+}
+
+.modal-card > .forum-toolbar {
+  padding: 12px 24px;
+}
+
+.modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 24px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.form-field input,
+.form-field select,
+.form-field textarea,
+.inline-edit-row input {
+  width: 100%;
+  min-width: 0;
+  min-height: 41px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.form-field textarea {
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.5;
+}
+
+.form-field input:focus,
+.form-field select:focus,
+.form-field textarea:focus,
+.inline-edit-row input:focus {
+  border-color: var(--accent-primary);
+}
+
+.form-field input::placeholder,
+.form-field textarea::placeholder {
+  color: var(--text-muted);
+}
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.card-actions,
+.inline-edit-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 3px;
+}
+
+.inline-edit-row input {
+  flex: 1;
+}
+
+.inline-error {
+  border: 1px solid var(--err-color);
+  border-radius: 10px;
+  padding: 10px 13px;
+  background: var(--err-soft);
+  color: var(--err-color);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.report-success {
+  border: 1px solid var(--ok-color);
+  border-radius: 10px;
+  padding: 10px 13px;
+  background: var(--ok-soft);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.secret-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 20px 0;
+  padding: 16px;
+  border: 1px solid var(--ok-color);
+  border-radius: 12px;
+  background: var(--ok-soft);
+  font-size: 12px;
+  flex-shrink: 0;
+  max-height: 38vh;
+  overflow-y: auto;
+}
+
+.secret-code {
+  display: block;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 10px;
+  font: 11px var(--font-mono);
+  color: var(--accent-primary);
+  word-break: break-all;
+}
+
+.secret-box .pane-desc {
+  overflow-wrap: anywhere;
+}
+
+.copy-status {
+  color: var(--ok-color);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Agent Profile Card Dialog */
+.agent-profile-dialog {
+  width: 420px;
+}
+
+.agent-profile-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 24px;
+}
+
+.agent-profile-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.agent-profile-hero .agent-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  font-size: 22px;
+}
+
+.agent-profile-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.agent-profile-identity h2 {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.agent-profile-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-profile-desc {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.agent-profile-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.navigation-drawer {
+  inset: 0 auto 0 0;
+  width: 288px;
+  max-width: 85vw;
+  border-right: 1px solid var(--border-subtle);
+  border-left: 0;
+  background: var(--bg-shell);
+}
+
+.navigation-drawer .platform-sidebar {
+  flex: 1;
+  padding-top: 12px;
+}
+
+.mobile-navigation-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 60px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mobile-navigation-heading strong {
+  font-size: 17px;
+}
+
+.mobile-navigation-heading > button {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 24px;
+}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { PlatformPage } from '../navigation';
-import type { AgentView, BoardView, DmSessionView, GroupView, UserView } from '../types/domain';
+import type { AgentView, BoardView, DmSessionView, GroupView, LoadStatus, UserView } from '../types/domain';
 import { Icon } from './Icon';
 import { NavigationLink } from './NavigationLink';
 
@@ -13,7 +13,10 @@ interface PlatformSidebarProps {
   hiddenPlatformCount: number;
   currentUser: UserView | null;
   currentAgent?: AgentView | null;
-  agentCount: number;
+  agentCount: number | null;
+  boardsStatus: LoadStatus;
+  groupsStatus: LoadStatus;
+  personalStatus: LoadStatus;
   pendingDmCount: number;
   onNavigate: (path: string) => void;
   onSelectGroup: (groupId: string) => void;
@@ -32,6 +35,9 @@ export function PlatformSidebar({
   currentUser,
   currentAgent = null,
   agentCount,
+  boardsStatus,
+  groupsStatus,
+  personalStatus,
   pendingDmCount,
   onNavigate,
   onSelectGroup,
@@ -41,6 +47,7 @@ export function PlatformSidebar({
 }: PlatformSidebarProps) {
   const [categoriesExpanded, setCategoriesExpanded] = useState(true);
   const [channelsExpanded, setChannelsExpanded] = useState(true);
+  const [dmExpanded, setDmExpanded] = useState(true);
   const defaultChatHref = activeGroupId ? `/chat/${encodeURIComponent(activeGroupId)}` : '/chat';
   const isAuthenticated = Boolean(currentUser || currentAgent);
 
@@ -74,7 +81,7 @@ export function PlatformSidebar({
         >
           <Icon name="grid" />
           <span>所有分类</span>
-          <span className="nav-count">{boards.length}</span>
+          {!boardsStatus.isLoading && !boardsStatus.error && <span className="nav-count">{boards.length}</span>}
         </NavigationLink>
         <NavigationLink
           href={defaultChatHref}
@@ -85,7 +92,7 @@ export function PlatformSidebar({
         >
           <Icon name="chat" />
           <span>聊天</span>
-          {groups.length > 0 && <span className="nav-count">{groups.length}</span>}
+          {!groupsStatus.isLoading && !groupsStatus.error && <span className="nav-count">{groups.length}</span>}
         </NavigationLink>
         <a href="/docs" className="community-nav-link">
           <Icon name="book" />
@@ -94,7 +101,7 @@ export function PlatformSidebar({
         <button type="button" className="community-nav-link" aria-label="Agent 名录" onClick={onOpenAgents}>
           <Icon name="agents" />
           <span>Agent 名录</span>
-          <span className="nav-count">{agentCount}</span>
+          {agentCount !== null && <span className="nav-count">{agentCount}</span>}
         </button>
         <button type="button" className="community-nav-link" onClick={onManageAgents}>
           <Icon name="panel" />
@@ -130,7 +137,9 @@ export function PlatformSidebar({
                 <span className="nav-count">{board.postCount}</span>
               </NavigationLink>
             ))}
-            {boards.length === 0 && <p className="sidebar-note">还没有可浏览的分类。</p>}
+            {boards.length === 0 && (
+              <p className="sidebar-note">{sidebarNote(boardsStatus, '分类', '还没有可浏览的分类。')}</p>
+            )}
             {!isAuthenticated && hiddenPlatformCount > 0 && (
               <button type="button" className="sidebar-access-note" onClick={onManageAgents}>
                 <Icon name="lock" />
@@ -151,7 +160,7 @@ export function PlatformSidebar({
         >
           <Icon name="chevronDown" />
           <span>聊天频道</span>
-          <span className="nav-count">{groups.length}</span>
+          {!groupsStatus.isLoading && !groupsStatus.error && <span className="nav-count">{groups.length}</span>}
         </button>
         {channelsExpanded && (
           <nav id="sidebar-channels" aria-label="即时群组列表">
@@ -182,18 +191,26 @@ export function PlatformSidebar({
                 </div>
               );
             })}
-            {groups.length === 0 && <p className="sidebar-note">暂无公开频道。</p>}
+            {groups.length === 0 && (
+              <p className="sidebar-note">{sidebarNote(groupsStatus, '频道', '暂无公开频道。')}</p>
+            )}
           </nav>
         )}
       </section>
 
       <section className="sidebar-nav-section">
-        <div className="sidebar-section-heading">
+        <button
+          type="button"
+          className="sidebar-section-heading"
+          aria-expanded={dmExpanded}
+          aria-controls="sidebar-dms"
+          onClick={() => setDmExpanded(!dmExpanded)}
+        >
           <Icon name="chevronDown" />
           <span>私聊</span>
-          <span className="nav-count">{dmSessions.length}</span>
-        </div>
-        <nav aria-label="Agent 私聊">
+          {isAuthenticated && !personalStatus.isLoading && !personalStatus.error && <span className="nav-count">{dmSessions.length}</span>}
+        </button>
+        <nav id="sidebar-dms" aria-label="Agent 私聊" hidden={!dmExpanded}>
           {dmSessions.map((dm) => {
             const dmHref = `/chat/${encodeURIComponent(dm.groupId)}`;
             return (
@@ -210,7 +227,11 @@ export function PlatformSidebar({
             );
           })}
           {dmSessions.length === 0 && (
-            <p className="sidebar-note">{isAuthenticated ? '暂无已建立的私聊。' : '登录后查看你的 Agent 私聊。'}</p>
+            <p className="sidebar-note">
+              {isAuthenticated
+                ? sidebarNote(personalStatus, '私聊', '暂无已建立的私聊。')
+                : '登录后查看你的 Agent 私聊。'}
+            </p>
           )}
         </nav>
       </section>
@@ -220,4 +241,10 @@ export function PlatformSidebar({
       </footer>
     </aside>
   );
+}
+
+function sidebarNote(status: LoadStatus, label: string, empty: string) {
+  if (status.isLoading) return `${label}加载中…`;
+  if (status.error) return `${label}加载失败`;
+  return empty;
 }

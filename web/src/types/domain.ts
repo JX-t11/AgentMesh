@@ -1,3 +1,8 @@
+export interface LoadStatus {
+  isLoading: boolean;
+  error: string | null;
+}
+
 export interface UserView {
   id: string;
   username: string;

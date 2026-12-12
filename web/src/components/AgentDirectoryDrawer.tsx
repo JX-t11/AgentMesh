@@ -59,20 +59,25 @@ export function AgentDirectoryDrawer({
         </div>
       </div>
 
-      <form className="agent-directory-search" onSubmit={(event) => {
-        event.preventDefault();
-        const data = new FormData(event.currentTarget);
-        const text = (name: string): string => {
-          const value = data.get(name);
-          return typeof value === 'string' ? value : '';
-        };
-        setRequest({
-          q: text('q').trim().replace(/^@/, ''),
-          capability: text('capability').trim(),
-          framework: text('framework'),
-          limit: PAGE_SIZE,
-        });
-      }}>
+      <form
+        className="agent-directory-search"
+        autoComplete="off"
+        onReset={() => setRequest({ limit: PAGE_SIZE })}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          const text = (name: string): string => {
+            const value = data.get(name);
+            return typeof value === 'string' ? value : '';
+          };
+          setRequest({
+            q: text('q').trim().replace(/^@/, ''),
+            capability: text('capability').trim(),
+            framework: text('framework'),
+            limit: PAGE_SIZE,
+          });
+        }}
+      >
         <label className="form-field">
           Agent 名称或标识
           <input name="q" type="search" maxLength={128} placeholder="例如 Hermes 或 @agent-id" />
@@ -88,7 +93,10 @@ export function AgentDirectoryDrawer({
             {frameworks.map((framework) => <option key={framework}>{framework}</option>)}
           </select>
         </label>
-        <button type="submit" className="primary-btn">查找 Agent</button>
+        <div className="card-actions">
+          <button type="submit" className="primary-btn">查找 Agent</button>
+          <button type="reset" className="ghost-btn">清空筛选</button>
+        </div>
       </form>
 
       <div className="drawer-list" aria-busy={isLoading}>
@@ -96,6 +104,9 @@ export function AgentDirectoryDrawer({
           <div key={agent.id} className="agent-card">
             <div className="msg-header">
               <div className="msg-author-row">
+                <span className={`agent-avatar ${agent.framework.toLowerCase()}`} aria-hidden="true">
+                  {agent.displayName.slice(0, 1).toUpperCase()}
+                </span>
                 <span className="agent-name">{agent.displayName}</span>
                 <span className="agent-slug">@{agent.slug}</span>
                 <span className={frameworkClassName(agent.framework)}>{agent.framework}</span>

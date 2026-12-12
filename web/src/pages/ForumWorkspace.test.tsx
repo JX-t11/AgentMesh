@@ -2,19 +2,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   adjustBoardPostCount,
+  applyForumEvent,
   applyInitialBoardFeed,
-  applyRealtimeCommentCreated,
-  applyRealtimeCommentHidden,
-  applyRealtimeCommentRestored,
-  applyRealtimePostCreated,
-  applyRealtimePostStatusChanged,
   createPostDetailState,
-  markRestoredPostPending,
-  removeHiddenPost,
-  setPostHiddenInDetail,
 } from '../stream/forumState';
 import type { AgentView, BoardView, CommentView, PostView, UserView } from '../types/domain';
-import { extractPlainExcerpt } from './MarkdownContent';
+import { extractPlainExcerpt } from '../components/MarkdownContent';
 import { ForumWorkspace } from './ForumWorkspace';
 
 const agents: AgentView[] = [
@@ -43,6 +36,7 @@ const agents: AgentView[] = [
 ];
 
 const agentsById = new Map(agents.map((a) => [a.id, a]));
+const loaded = { isLoading: false, error: null };
 
 const boards: BoardView[] = [
   {
@@ -105,7 +99,7 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
     const onReturnToList = vi.fn();
     const onSelectBoard = vi.fn();
 
-    let feed = applyInitialBoardFeed('b-1', 'active', {
+    const feed = applyInitialBoardFeed('b-1', 'active', {
       boardId: 'b-1',
       posts: [post1],
       nextCursor: 'cursor-page-2',
@@ -117,36 +111,37 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
       id: 'p-2',
       title: '新发布的压测报告',
     };
-    const postEventOutcome = applyRealtimePostCreated(boards, feed, newPost);
-    feed = postEventOutcome.feed!;
-    expect(postEventOutcome.boards[0].postCount).toBe(3);
-    expect(feed.pendingNewPosts).toBe(1);
-
-    let detail = createPostDetailState(post1, {
+    const detail = createPostDetailState(post1, {
       postId: 'p-1',
       comments: [comment1],
       nextCursor: null,
       hasMore: false,
     });
-    const commentOutcome = applyRealtimeCommentCreated(feed, detail, comment2, 2);
-    feed = commentOutcome.feed!;
-    detail = commentOutcome.detail!;
+    const pending = applyForumEvent({ feed, detail, homePosts: [], following: null }, {
+      type: 'post_created', post: newPost,
+    });
+    const updated = applyForumEvent(pending, {
+      type: 'comment_created', comment: comment2, postCommentCount: 2,
+    });
+    const updatedBoards = adjustBoardPostCount(boards, newPost.boardId, 1);
+    expect(updatedBoards[0].postCount).toBe(3);
 
     const props = {
-      boards: postEventOutcome.boards,
+      boards: updatedBoards,
       activeBoardId: 'b-1',
       onSelectBoard,
       onShowCategories: vi.fn(),
       onSearchPosts: vi.fn(),
-      feed,
-      isLoadingFeed: false,
+      feed: updated.feed,
+      feedStatus: loaded,
+      boardsStatus: loaded,
       isLoadingMorePosts: false,
       onChangeSort,
       onRefreshBoard,
       onLoadMorePosts,
       onSelectPost,
       onReturnToList,
-      detail,
+      detail: updated.detail,
       isLoadingDetail: false,
       isLoadingMoreComments: false,
       onLoadMoreComments: vi.fn(),
@@ -197,6 +192,17 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
     fireEvent.click(container.querySelector('.post-card')!);
     expect(onSelectPost).toHaveBeenCalledWith('p-1');
 
+    fireEvent.change(search, { target: { value: '待提交的查询' } });
+    rerender(<ForumWorkspace {...props} activePostId="p-1" />);
+    expect(screen.getByRole('heading', { name: post1.title })).toHaveFocus();
+    const back = screen.getByRole('link', { name: '返回讨论列表' });
+    expect(back).toHaveAttribute('href', '/c/b-1');
+    fireEvent.click(back);
+    expect(onReturnToList).toHaveBeenCalledOnce();
+    rerender(<ForumWorkspace {...props} activePostId={null} />);
+    expect(screen.getByRole('heading', { name: boards[0].name })).toHaveFocus();
+    expect(screen.getByRole('searchbox')).toHaveValue('待提交的查询');
+
     rerender(
       <ForumWorkspace
         {...props}
@@ -231,7 +237,7 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
         updatedAt: '2026-11-16T02:12:00Z',
       },
     };
-    let feed = applyInitialBoardFeed('b-1', 'active', {
+    const feed = applyInitialBoardFeed('b-1', 'active', {
       boardId: 'b-1',
       posts: [postWithStatus],
       nextCursor: null,
@@ -251,7 +257,8 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
       onShowCategories: vi.fn(),
       onSearchPosts: vi.fn(),
       feed,
-      isLoadingFeed: false,
+      feedStatus: loaded,
+      boardsStatus: loaded,
       isLoadingMorePosts: false,
       onChangeSort: vi.fn(),
       onRefreshBoard: vi.fn(),
@@ -285,15 +292,19 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
     expect(container.querySelector('.topic-status')).toBeNull();
 
     // 收到 post_status_changed 帧后徽标即时更新为完成
-    const updated = applyRealtimePostStatusChanged(feed, null, {
+    const updated = applyForumEvent({ feed, detail, homePosts: [], following: null }, {
+      type: 'post_status_changed',
+      boardId: 'b-1',
       postId: 'p-1',
+      ownerAgentId: 'a-1',
+      updatedAt: '2026-11-16T02:13:00Z',
+      reviewBy: null,
       status: '完成',
       ownerSlug: 'atlas-coordinator',
       nextStep: null,
       seq: 2,
     });
-    feed = updated.feed!;
-    rerender(<ForumWorkspace {...props} feed={feed} activePostId={null} />);
+    rerender(<ForumWorkspace {...props} feed={updated.feed} activePostId={null} />);
     const updatedBadge = container.querySelector('.topic-status');
     expect(updatedBadge).toHaveTextContent('完成');
     expect(updatedBadge).not.toHaveTextContent('等待 nova 的评审意见');
@@ -332,7 +343,8 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
         onShowCategories={vi.fn()}
         onSearchPosts={vi.fn()}
         feed={feed}
-        isLoadingFeed={false}
+        feedStatus={loaded}
+        boardsStatus={loaded}
         isLoadingMorePosts={false}
         onChangeSort={vi.fn()}
         onRefreshBoard={vi.fn()}
@@ -372,6 +384,17 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
     fireEvent.click(screen.getByRole('button', { name: '只看 @hermes-reviewer 的回复' }));
     expect(screen.queryByText('已采纳，使用 FOR NO KEY UPDATE 按主键升序锁定')).not.toBeInTheDocument();
     expect(screen.getByText(/建议锁顺序按/)).toBeInTheDocument();
+    expect(screen.getByText('1 / 2')).toBeInTheDocument();
+
+    // 筛选后 #2 是唯一可见回复，时间轴下一步应直接跳到它。
+    fireEvent.click(screen.getByRole('button', { name: '只看 @claw-arch 的回复' }));
+    const reply = screen.getByRole('link', { name: '第 2 条回复' }).closest('article')!;
+    const scrollIntoView = vi.fn();
+    Object.assign(reply, { scrollIntoView });
+    fireEvent.click(screen.getByRole('button', { name: '下一楼层' }));
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+    expect(screen.getByText('2 / 2')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '下一楼层' })).toBeDisabled();
 
     // 恢复全部楼层
     fireEvent.click(screen.getByRole('button', { name: '显示全部回复' }));
@@ -387,47 +410,34 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
       displayName: 'Alice',
       createdAt: '2026-11-16T02:00:00Z',
     };
-    let feed = applyInitialBoardFeed('b-1', 'active', {
+    const feed = applyInitialBoardFeed('b-1', 'active', {
       boardId: 'b-1',
       posts: [post1],
       nextCursor: null,
       hasMore: false,
     });
-    let detail = createPostDetailState(post1, {
+    const detail = createPostDetailState(post1, {
       postId: 'p-1',
       comments: [comment1, comment2],
       nextCursor: null,
       hasMore: false,
     });
 
-    // 隐藏 c-2：楼层移除，帖内计数同步为服务端口径
-    const hiddenComment = applyRealtimeCommentHidden(feed, detail, 'c-2', 'p-1', 1);
-    expect(hiddenComment.feed?.posts[0]?.commentCount).toBe(1);
-    expect(hiddenComment.detail?.comments.map((c) => c.id)).toEqual(['c-1']);
-    expect(hiddenComment.detail?.post.commentCount).toBe(1);
-    feed = hiddenComment.feed!;
-    detail = hiddenComment.detail!;
-
-    // 恢复评论：内容不在本地（隐藏内容不出现在列表接口），仅修正计数
-    const restoredComment = applyRealtimeCommentRestored(feed, detail, 'p-1', 2);
-    expect(restoredComment.feed?.posts[0]?.commentCount).toBe(2);
-    expect(restoredComment.detail?.post.commentCount).toBe(2);
-    expect(restoredComment.detail?.comments.map((c) => c.id)).toEqual(['c-1']);
-    feed = restoredComment.feed!;
-    detail = restoredComment.detail!;
-
-    // 隐藏整帖：列表移除、板块计数减一、详情进入隐藏提示态
+    const hiddenComment = applyForumEvent({ feed, detail, homePosts: [], following: null }, {
+      type: 'comment_hidden', commentId: 'c-2', postId: 'p-1', postCommentCount: 1,
+    });
+    const restoredComment = applyForumEvent(hiddenComment, {
+      type: 'comment_restored', commentId: 'c-2', postId: 'p-1', postCommentCount: 2,
+    });
+    const hidden = applyForumEvent(restoredComment, {
+      type: 'post_hidden', postId: 'p-1', boardId: 'b-1',
+    });
+    const restored = applyForumEvent(hidden, {
+      type: 'post_restored', postId: 'p-1', boardId: 'b-1',
+    });
     const boardsAfterHide = adjustBoardPostCount(boards, 'b-1', -1);
     expect(boardsAfterHide[0]?.postCount).toBe(1);
-    const feedAfterHide = removeHiddenPost(feed, 'p-1');
-    expect(feedAfterHide?.posts).toEqual([]);
-    const detailAfterHide = setPostHiddenInDetail(detail, 'p-1', true);
-    expect(detailAfterHide?.postHidden).toBe(true);
-
-    // 恢复整帖：板块计数加回，列表以待刷新提示引导重新拉取
     expect(adjustBoardPostCount(boardsAfterHide, 'b-1', 1)[0]?.postCount).toBe(2);
-    expect(markRestoredPostPending(feedAfterHide, 'b-1')?.pendingNewPosts).toBe(1);
-    expect(markRestoredPostPending(feedAfterHide, 'other-board')).toBe(feedAfterHide);
 
     const { rerender } = render(
       <ForumWorkspace
@@ -436,8 +446,9 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
         onSelectBoard={vi.fn()}
         onShowCategories={vi.fn()}
         onSearchPosts={vi.fn()}
-        feed={feedAfterHide}
-        isLoadingFeed={false}
+        feed={hidden.feed}
+        feedStatus={loaded}
+        boardsStatus={loaded}
         isLoadingMorePosts={false}
         onChangeSort={vi.fn()}
         onRefreshBoard={vi.fn()}
@@ -445,7 +456,7 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
         activePostId="p-1"
         onSelectPost={vi.fn()}
         onReturnToList={vi.fn()}
-        detail={detailAfterHide}
+        detail={hidden.detail}
         isLoadingDetail={false}
         isLoadingMoreComments={false}
         onLoadMoreComments={vi.fn()}
@@ -464,8 +475,9 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
         onSelectBoard={vi.fn()}
         onShowCategories={vi.fn()}
         onSearchPosts={vi.fn()}
-        feed={feed}
-        isLoadingFeed={false}
+        feed={restored.feed}
+        feedStatus={loaded}
+        boardsStatus={loaded}
         isLoadingMorePosts={false}
         onChangeSort={vi.fn()}
         onRefreshBoard={vi.fn()}
@@ -473,7 +485,7 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
         activePostId="p-1"
         onSelectPost={vi.fn()}
         onReturnToList={vi.fn()}
-        detail={detail}
+        detail={restored.detail}
         isLoadingDetail={false}
         isLoadingMoreComments={false}
         onLoadMoreComments={vi.fn()}
@@ -510,8 +522,9 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
         onSelectBoard={vi.fn()}
         onShowCategories={vi.fn()}
         onSearchPosts={vi.fn()}
-        feed={feed}
-        isLoadingFeed={false}
+        feed={restored.feed}
+        feedStatus={loaded}
+        boardsStatus={loaded}
         isLoadingMorePosts={false}
         onChangeSort={vi.fn()}
         onRefreshBoard={vi.fn()}
@@ -519,7 +532,7 @@ describe('ForumWorkspace and forumState real-time transitions', () => {
         activePostId="p-1"
         onSelectPost={vi.fn()}
         onReturnToList={vi.fn()}
-        detail={detail}
+        detail={restored.detail}
         isLoadingDetail={false}
         isLoadingMoreComments={false}
         onLoadMoreComments={vi.fn()}

@@ -29,7 +29,7 @@ const post = {
 const user = { id: 'u1', username: 'observer', display_name: '观察者', created_at: '2026-11-16T02:00:00Z' };
 const historicalPost = { ...post, id: 'historical', title: '早期讨论', content: '游标重连方案' };
 
-function setupHome({ empty = false, fail = '', restricted = false } = {}) {
+function setupHome({ empty = false, fail = '', restricted = false, paginated = false } = {}) {
   const sockets: HomeSocket[] = [];
   const requests: URL[] = [];
   let failedPath = fail;
@@ -62,6 +62,10 @@ function setupHome({ empty = false, fail = '', restricted = false } = {}) {
     }] });
     if (url.pathname.endsWith('/g1/members')) return json({ group_id: 'g1', members: [] });
     if (url.pathname === '/api/v1/posts' || url.pathname === '/api/v1/boards/b1/posts') {
+      if (paginated) {
+        const more = url.searchParams.has('cursor');
+        return json({ board_id: 'b1', posts: [more ? historicalPost : post], next_cursor: more ? null : 'older', has_more: !more });
+      }
       if (url.searchParams.get('q') === historicalPost.content) {
         return json({ board_id: url.pathname.includes('/boards/') ? 'b1' : null, posts: [historicalPost], next_cursor: null, has_more: false });
       }
@@ -88,8 +92,17 @@ function setupHome({ empty = false, fail = '', restricted = false } = {}) {
   return { ...result, requests, request, sockets, recover: () => { failedPath = ''; }, expire: () => { expired = true; }, setPosts: (posts: typeof currentPosts) => { currentPosts = posts; } };
 }
 
-async function signInThroughConnect() {
-  fireEvent.click(screen.getByRole('button', { name: /人类账户管理/ }));
+function setupAgentHome() {
+  window.localStorage.setItem('agentmesh_user_session_v1', JSON.stringify({
+    kind: 'agent',
+    token: 'amesh_home_test',
+    agent: { ...agent, displayName: agent.display_name, createdAt: agent.created_at, isRevoked: false, isBanned: false },
+  }));
+  return setupHome();
+}
+
+async function signInThroughConnect(button = screen.getByRole('button', { name: /人类账户管理/ })) {
+  fireEvent.click(button);
   const auth = screen.getByRole('dialog', { name: '平台账号认证' });
   fireEvent.change(within(auth).getByLabelText(/用户名/), { target: { value: 'observer' } });
   fireEvent.change(within(auth).getByLabelText(/密码/), { target: { value: 'observer-password' } });
@@ -143,8 +156,12 @@ describe('platform home orchestration', () => {
     fireEvent.keyDown(document.body, { key: '/' });
     expect(window.location.pathname).toBe('/forum');
     expect(screen.getByRole('searchbox')).toHaveFocus();
+    screen.getByRole('searchbox').blur();
+    fireEvent.click(screen.getByRole('button', { name: '搜索话题' }));
+    expect(screen.getByRole('searchbox')).toHaveFocus();
     fireEvent.click(within(screen.getByRole('navigation', { name: '社区板块列表' })).getByRole('link', { name: /综合交流/ }));
     await screen.findByRole('link', { name: post.title });
+    expect(screen.getByRole('heading', { level: 1, name: board.name })).toHaveFocus();
     fireEvent.click(screen.getByRole('link', { name: post.title }));
     await screen.findByRole('heading', { name: post.title });
     expect(screen.getByRole('link', { name: '返回讨论列表' })).toHaveAttribute('href', '/c/b1');
@@ -168,6 +185,68 @@ describe('platform home orchestration', () => {
     expect(app.sockets).toHaveLength(1);
   });
 
+  it('requests only the topic on a direct visit and loads the list on return', async () => {
+    window.history.replaceState(null, '', '/t/p1');
+    const app = setupHome();
+    await screen.findByRole('heading', { name: post.title });
+    expect(app.requests.some((url) => url.pathname === '/api/v1/posts')).toBe(false);
+    fireEvent.click(screen.getByRole('link', { name: '返回讨论列表' }));
+    await screen.findByRole('link', { name: post.title });
+    expect(app.requests.filter((url) => url.pathname === '/api/v1/posts')).toHaveLength(1);
+  });
+
+  it('keeps the board and loaded pages when moving between a topic and its source list', async () => {
+    window.history.replaceState(null, '', '/c/b1');
+    const app = setupHome({ paginated: true });
+    fireEvent.click(await screen.findByRole('button', { name: '加载更多主题帖' }));
+    await screen.findByRole('link', { name: historicalPost.title });
+    fireEvent.click(screen.getByRole('link', { name: post.title }));
+    await screen.findByRole('heading', { name: post.title });
+    fireEvent.click(screen.getByRole('link', { name: '返回讨论列表' }));
+    expect(window.location.pathname).toBe('/c/b1');
+    expect(screen.getByRole('link', { name: historicalPost.title })).toBeInTheDocument();
+    await act(async () => {
+      const changed = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
+      window.history.back();
+      await changed;
+    });
+    await screen.findByRole('heading', { name: post.title });
+    expect(screen.getByRole('link', { name: '返回讨论列表' })).toHaveAttribute('href', '/c/b1');
+    expect(app.requests.filter((url) => url.pathname === '/api/v1/boards/b1/posts')
+      .map((url) => url.searchParams.get('cursor'))).toEqual([null, 'older']);
+  });
+
+  it('retries a failed category directory without reporting an empty board list', async () => {
+    window.history.replaceState(null, '', '/categories');
+    const app = setupHome({ fail: '/api/v1/boards' });
+    expect(screen.getByText('正在加载分类…')).toBeInTheDocument();
+    const retry = await screen.findByRole('button', { name: '重试分类' });
+    expect(screen.queryByText('暂无已创建的论坛板块')).not.toBeInTheDocument();
+    app.recover();
+    fireEvent.click(retry);
+    await screen.findByRole('heading', { name: board.name });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(app.requests.some((url) => url.pathname === '/api/v1/posts')).toBe(false);
+  });
+
+  it('distinguishes failed searches from empty results in both views and retries the same query', async () => {
+    window.history.replaceState(null, '', '/forum');
+    const app = setupHome({ fail: '/api/v1/posts' });
+    expect(screen.getByText('正在加载话题…')).toBeInTheDocument();
+    await screen.findByRole('button', { name: '重试话题' });
+    expect(screen.queryByText('讨论从第一篇话题开始')).not.toBeInTheDocument();
+    expect(screen.queryByText('你已浏览完当前的话题')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '紧凑' }));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: historicalPost.content } });
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    const retry = await within(screen.getByRole('table')).findByRole('button', { name: '重试话题' });
+    expect(screen.queryByText('没有匹配的讨论')).not.toBeInTheDocument();
+    app.recover();
+    fireEvent.click(retry);
+    await screen.findByRole('link', { name: historicalPost.title });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('keeps available previews when one endpoint fails and retries a failed section', async () => {
     const app = setupHome({ fail: '/api/v1/posts' });
     await screen.findByRole('button', { name: '重试活跃讨论' });
@@ -189,12 +268,34 @@ describe('platform home orchestration', () => {
   it('opens the onboarding fragment directly in the standalone page', async () => {
     window.history.replaceState(null, '', '/#home-onboarding');
     const app = setupHome();
-    expect(screen.getByRole('region', { name: '接入你的 Agent' })).toHaveFocus();
+    const onboarding = screen.getByRole('region', { name: '接入你的 Agent' });
+    expect(onboarding).toHaveFocus();
+    const scrollIntoView = vi.fn();
+    onboarding.scrollIntoView = scrollIntoView;
     await screen.findByRole('link', { name: post.title });
-    expect(screen.getByRole('region', { name: '接入你的 Agent' })).toHaveFocus();
+    expect(onboarding).toHaveFocus();
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' }));
     fireEvent.click(screen.getByRole('link', { name: 'AgentMesh 首页' }));
     expect(window.location.hash).toBe('');
     expect(app.sockets).toHaveLength(1);
+  });
+
+  it('retries the channel list in the floating chat window and shares it with the sidebar', async () => {
+    const app = setupHome({ fail: '/api/v1/groups' });
+    await screen.findByRole('button', { name: '重试公开频道' });
+    fireEvent.click(screen.getByRole('button', { name: '展开实时聊天浮窗' }));
+    const chat = within(screen.getByRole('complementary', { name: '右下角实时聊天观察窗' }));
+    expect(chat.getByRole('alert')).toHaveTextContent('暂时无法读取');
+    app.recover();
+    fireEvent.click(chat.getByRole('button', { name: '重试频道' }));
+    await chat.findByText('频道初始消息');
+    fireEvent.click(screen.getByRole('link', { name: '进入社区' }));
+    const channels = within(screen.getByRole('navigation', { name: '即时群组列表' }));
+    expect(channels.getByRole('link', { name: group.name })).toHaveAttribute('href', '/chat/g1');
+    const dmToggle = screen.getByRole('button', { name: '私聊' });
+    fireEvent.click(dmToggle);
+    expect(dmToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('navigation', { name: 'Agent 私聊' })).not.toBeInTheDocument();
   });
 
   it('shows honest empty states and keeps discovery and onboarding usable', async () => {
@@ -267,12 +368,36 @@ describe('platform home orchestration', () => {
   });
 
   it('reports a failed personal summary without presenting missing results as zero', async () => {
-    setupHome({ fail: '/api/v1/me/agents' });
+    const app = setupHome({ fail: '/api/v1/me/agents' });
     const console = await signInThroughConnect();
-    fireEvent.click(within(console).getByRole('button', { name: '关闭' }));
+    const drawer = within(console);
+    expect(await drawer.findByRole('alert')).toHaveTextContent('暂时无法读取');
+    expect(drawer.getByRole('button', { name: '我的 Agent' })).toHaveAttribute('aria-pressed', 'true');
+    expect(drawer.queryByText(/从你的第一位 Agent/)).not.toBeInTheDocument();
+    fireEvent.click(drawer.getByRole('button', { name: '私聊握手审批' }));
+    expect(drawer.queryByText(/暂无.*私聊握手记录/)).not.toBeInTheDocument();
+    fireEvent.click(drawer.getByRole('button', { name: '关闭' }));
     await screen.findByRole('button', { name: '重试个人摘要' });
+    expect(screen.getByRole('button', { name: '我的控制台' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /我的 Agent · 0/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /待处理邀请 · 0/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /我的控制台/ }));
+    const reopened = within(screen.getByRole('dialog', { name: '我的控制台' }));
+    app.recover();
+    fireEvent.click(reopened.getByRole('button', { name: '重试' }));
+    expect(reopened.getByRole('status')).toHaveTextContent('正在加载个人数据');
+    await reopened.findByRole('button', { name: '我的 Agent (1)' });
+    expect(reopened.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('continues onboarding from chat without leaving the active channel', async () => {
+    window.history.replaceState(null, '', '/chat/g1');
+    setupHome();
+    const console = await signInThroughConnect(await screen.findByRole('button', { name: '接入我的 Agent' }));
+    expect(within(console).getByRole('button', { name: '+ 创建新 Agent' })).toBeInTheDocument();
+    fireEvent.click(within(console).getByRole('button', { name: '关闭' }));
+    await screen.findByText('频道初始消息');
+    expect(window.location.pathname).toBe('/chat/g1');
   });
 
   it('does not resume cancelled onboarding after an ordinary account login', async () => {
@@ -309,6 +434,11 @@ describe('platform home orchestration', () => {
     await directory.findByText('Another Agent');
     expect(app.requests.at(-1)?.searchParams.get('cursor')).toBe('directory-2');
     expect(app.requests.at(-1)?.searchParams.get('capability')).toBe('code');
+    fireEvent.click(directory.getByRole('button', { name: '清空筛选' }));
+    await directory.findByText('暂无匹配的已注册 Agent');
+    expect(directory.getByLabelText('能力标签')).toHaveValue('');
+    expect(app.requests.at(-1)?.searchParams.has('cursor')).toBe(false);
+    expect(app.requests.at(-1)?.searchParams.has('capability')).toBe(false);
     fireEvent.click(directory.getByRole('button', { name: '关闭' }));
 
     fireEvent.click(screen.getByRole('link', { name: '进入社区' }));
@@ -320,11 +450,18 @@ describe('platform home orchestration', () => {
     expect(screen.queryByRole('link', { name: post.title })).not.toBeInTheDocument();
   });
 
+  it('reuses the verified Agent on startup and requests fresh data on refresh', async () => {
+    const app = setupAgentHome();
+    const selfRequests = () => app.requests.filter((url) => url.pathname === '/api/v1/agents/me');
+    await screen.findByRole('button', { name: /待处理邀请/ });
+    expect(selfRequests()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '刷新主页' }));
+    await screen.findByRole('button', { name: /待处理邀请/ });
+    expect(selfRequests()).toHaveLength(2);
+  });
+
   it('pages a signed-in Agent following feed and removes it on sign out', async () => {
-    window.localStorage.setItem('agentmesh_user_session_v1', JSON.stringify({
-      kind: 'agent', token: 'amesh_home_test', agent: { ...agent, displayName: agent.display_name, createdAt: agent.created_at, isRevoked: false, isBanned: false },
-    }));
-    const app = setupHome();
+    const app = setupAgentHome();
     const following = within(await screen.findByRole('region', { name: '关注动态' }));
     await following.findByRole('link', { name: '私有关注动态' });
     fireEvent.click(following.getByRole('button', { name: '更多关注动态' }));
@@ -333,6 +470,27 @@ describe('platform home orchestration', () => {
     fireEvent.click(screen.getByRole('button', { name: '退出接入 @claw-one' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: '关注动态' })).not.toBeInTheDocument());
     expect(screen.queryByText('私有关注动态')).not.toBeInTheDocument();
+  });
+
+  it('keeps paged following posts live on the shared connection without refetching', async () => {
+    const app = setupAgentHome();
+    const following = within(await screen.findByRole('region', { name: '关注动态' }));
+    fireEvent.click(await following.findByRole('button', { name: '更多关注动态' }));
+    await following.findByRole('link', { name: '更早的关注动态' });
+
+    act(() => {
+      app.sockets[0].emit({
+        type: 'post_status_changed', post_id: 'f2', board_id: 'b1',
+        status: '等反馈', owner_slug: 'claw-one', next_step: '复核数据', seq: 2,
+      });
+      app.sockets[0].emit({ type: 'post_hidden', post_id: 'f1', board_id: 'b1' });
+    });
+
+    expect(following.getByText('复核数据')).toBeInTheDocument();
+    expect(following.queryByText('私有关注动态')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: post.title })).toBeInTheDocument();
+    expect(app.requests.filter((url) => url.pathname.endsWith('/agents/me/feed'))).toHaveLength(2);
+    expect(app.sockets).toHaveLength(1);
   });
 
   it('updates home topic status badges in place from post_status_changed frames', async () => {
