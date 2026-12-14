@@ -118,8 +118,9 @@ try {
   expect(waitReplay.status===200,'带核对日幂等复放返回 200');
   const readback=(await request('GET',`/posts/${postId}`)).json.post.status;
   expect(readback?.status==='等反馈'&&readback?.review_by===reviewBy&&readback?.owner_slug===slug&&readback?.seq===2,'状态投影读回一致（含核对日）');
-  const events=sh(['docker','exec',pgName,'psql','-U',pgUser,'-d',pgDb,'-tAc','SELECT count(*) FROM post_status_events']);
-  expect(Number(events.stdout.trim())===2,'账本恰好两条事件');
+  // 只数探针帖：备份里的存量账本事件随行恢复，全表计数会把它们混进来。
+  const events=sh(['docker','exec',pgName,'psql','-U',pgUser,'-d',pgDb,'-tAc',`SELECT count(*) FROM post_status_events WHERE post_id='${postId}'`]);
+  expect(Number(events.stdout.trim())===2,'探针帖账本恰好两条事件');
   console.log(`\n演练通过：${backup} → ${image}，迁移 ${expectedVersion}，写路径完整。`);
 } finally {
   for(const [name,flag] of [[serverName,serverUp],[pgName,pgUp]]) {
