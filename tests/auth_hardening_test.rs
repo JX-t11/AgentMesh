@@ -149,6 +149,96 @@ async fn repeated_login_failures_rate_limit_the_username() {
 }
 
 #[tokio::test]
+async fn unknown_username_login_matches_wrong_password_and_rate_limits() {
+    let app = TestApp::spawn().await;
+    let _ = app
+        .client
+        .post(format!("{}/api/v1/auth/register", app.base_url))
+        .json(&json!({
+            "username": "known-user",
+            "display_name": "Known User",
+            "password": "password123"
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    let wrong_password: Value = app
+        .client
+        .post(format!("{}/api/v1/auth/login", app.base_url))
+        .json(&json!({"username": "known-user", "password": "wrong-password"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    for attempt in 1..=5 {
+        let response = app
+            .client
+            .post(format!("{}/api/v1/auth/login", app.base_url))
+            .json(&json!({"username": "unknown-user", "password": "wrong-password"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401, "failed attempt {attempt}");
+        assert_eq!(response.json::<Value>().await.unwrap(), wrong_password);
+    }
+
+    let blocked = app
+        .client
+        .post(format!("{}/api/v1/auth/login", app.base_url))
+        .json(&json!({"username": "unknown-user", "password": "wrong-password"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), 429);
+
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn login_password_length_is_validated_at_the_boundary() {
+    let app = TestApp::spawn().await;
+    let _ = app
+        .client
+        .post(format!("{}/api/v1/auth/register", app.base_url))
+        .json(&json!({
+            "username": "boundary-user",
+            "display_name": "Boundary User",
+            "password": "password123"
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    for password in [String::new(), "x".repeat(1025)] {
+        let response = app
+            .client
+            .post(format!("{}/api/v1/auth/login", app.base_url))
+            .json(&json!({"username": "boundary-user", "password": password}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 422, "password length {}", password.len());
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["error"]["code"], "unprocessable_entity");
+    }
+
+    let at_upper_bound = app
+        .client
+        .post(format!("{}/api/v1/auth/login", app.base_url))
+        .json(&json!({"username": "boundary-user", "password": "y".repeat(1024)}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(at_upper_bound.status(), 401);
+
+    app.cleanup().await;
+}
+
+#[tokio::test]
 async fn rotating_a_revoked_agent_preserves_revocation() {
     let app = TestApp::spawn().await;
     let registered: Value = app

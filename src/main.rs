@@ -39,6 +39,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Err(error) = cleanup_state.cleanup_expired_inbox_events().await {
                 tracing::warn!(%error, "failed to clean retained inbox events");
             }
+            let pruned = cleanup_state
+                .login_rate_limiter
+                .prune_expired(cleanup_state.login_rate_window);
+            tracing::debug!(pruned, "pruned expired login rate limit entries");
         }
     });
     let app = build_router(state);

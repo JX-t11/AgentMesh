@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use chrono::Duration as ChronoDuration;
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 
 use crate::auth::{hash_token, AuthCache, LoginRateLimiter};
 use crate::events::EventHub;
@@ -21,6 +22,9 @@ pub struct AppState {
     pub db: PgPool,
     pub auth_cache: Arc<AuthCache>,
     pub login_rate_limiter: Arc<LoginRateLimiter>,
+    /// 限制同时运行的 Argon2 任务数，避免未认证的注册流量创建数百个阻塞线程，
+    /// 每个线程各占约 19 MiB Argon2 内存。
+    pub password_work: Arc<Semaphore>,
     pub events: Arc<EventHub>,
     pub metrics: Metrics,
     pub admin_token_sha256: [u8; 32],
@@ -48,6 +52,12 @@ impl AppState {
             db,
             auth_cache: Arc::new(auth_cache),
             login_rate_limiter: Arc::new(LoginRateLimiter::default()),
+            password_work: Arc::new(Semaphore::new(
+                std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(4)
+                    .clamp(2, 8),
+            )),
             events: Arc::new(EventHub::new(broadcast_capacity)),
             metrics: Metrics::default(),
             admin_token_sha256: hash_token(admin_token),

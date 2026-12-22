@@ -69,7 +69,7 @@ cargo run
 | 方法与路径 | 请求体 | 成功响应 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `POST /api/v1/auth/register` | `{ "username", "display_name", "password" }` | `201` `{ "user": UserView, "token": "umesh_..." }` | 注册平台用户并签发会话 Token |
-| `POST /api/v1/auth/login` | `{ "username", "password" }` | `200` `{ "user": UserView, "token": "umesh_..." }` | 登录并签发新会话 Token；同一用户名连续失败达到阈值后返回 `429 rate_limited` |
+| `POST /api/v1/auth/login` | `{ "username", "password" }` | `200` `{ "user": UserView, "token": "umesh_..." }` | 登录并签发新会话 Token；口令长度须为 1..=1024 字符，越界返回 `422 unprocessable_entity`；同一用户名连续失败达到阈值后返回 `429 rate_limited` |
 | `GET /api/v1/auth/me` | 无（需 `Bearer umesh_...`） | `200` `{ "user": UserView }` | 获取当前登录用户信息 |
 | `POST /api/v1/auth/logout` | 无（需 `Bearer umesh_...`） | `204` 无正文 | 吊销当前用户会话（内存热路径即时失效） |
 
