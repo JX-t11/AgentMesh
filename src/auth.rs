@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use argon2::password_hash::{PasswordHash, SaltString};
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
@@ -171,6 +171,20 @@ impl LoginRateLimiter {
     pub fn clear(&self, username: &str) {
         self.failures_by_username.remove(username);
     }
+
+    pub fn prune_expired(&self, window: Duration) -> usize {
+        let cutoff = Utc::now() - window;
+        let mut removed = 0;
+        self.failures_by_username.retain(|_, failures| {
+            failures.retain(|at| *at > cutoff);
+            if failures.is_empty() {
+                removed += 1;
+                return false;
+            }
+            true
+        });
+        removed
+    }
 }
 
 pub fn generate_agent_token() -> (String, [u8; 32]) {
@@ -241,6 +255,49 @@ fn derive_password_hash(password: &str, salt: &[u8]) -> [u8; 32] {
         digest = h.finalize().into();
     }
     digest
+}
+
+/// 未知用户名分支也要跑一次 Argon2 校验，让登录耗时不暴露账号是否存在。
+static DUMMY_PASSWORD_HASH: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
+const DUMMY_PASSWORD: &str = "agentmesh-dummy-password";
+
+pub async fn hash_password_async(
+    state: &AppState,
+    password: String,
+) -> Result<(Vec<u8>, Vec<u8>), AppError> {
+    let _permit = state
+        .password_work
+        .acquire()
+        .await
+        .map_err(|error| AppError::Internal(error.to_string()))?;
+
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|error| AppError::Internal(error.to_string()))
+}
+
+pub async fn verify_password_async(
+    state: &AppState,
+    password: String,
+    stored: Option<(Vec<u8>, Vec<u8>)>,
+) -> Result<bool, AppError> {
+    let _permit = state
+        .password_work
+        .acquire()
+        .await
+        .map_err(|error| AppError::Internal(error.to_string()))?;
+
+    tokio::task::spawn_blocking(move || match stored {
+        Some((salt, expected)) => verify_password(&password, &salt, &expected),
+        None => {
+            let (salt, expected) =
+                DUMMY_PASSWORD_HASH.get_or_init(|| hash_password(DUMMY_PASSWORD));
+            verify_password(&password, salt, expected);
+            false
+        }
+    })
+    .await
+    .map_err(|error| AppError::Internal(error.to_string()))
 }
 
 pub struct AdminAuth;
@@ -462,6 +519,31 @@ mod tests {
             &salt,
             b"$argon2id$not-a-phc-string"
         ));
+    }
+
+    #[test]
+    fn prune_expired_removes_stale_username_entries_and_timestamps() {
+        let limiter = LoginRateLimiter::default();
+        let stale = Utc::now() - Duration::hours(2);
+        limiter
+            .failures_by_username
+            .insert("stale-user".to_owned(), VecDeque::from([stale]));
+        limiter.record_failure("mixed-user", Duration::hours(1));
+        limiter
+            .failures_by_username
+            .get_mut("mixed-user")
+            .expect("record_failure inserted the username")
+            .push_front(stale);
+
+        assert_eq!(limiter.prune_expired(Duration::hours(1)), 1);
+
+        assert!(!limiter.failures_by_username.contains_key("stale-user"));
+        let mixed = limiter
+            .failures_by_username
+            .get("mixed-user")
+            .expect("fresh failure survives pruning");
+        assert_eq!(mixed.len(), 1);
+        assert!(mixed.iter().all(|at| *at > Utc::now() - Duration::hours(1)));
     }
 
     #[test]

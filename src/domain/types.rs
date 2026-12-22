@@ -195,6 +195,29 @@ impl<'de> Deserialize<'de> for PasswordText {
     }
 }
 
+/// 登录口令不做 trim：旧账号的 SHA-256 口令按原始字节派生，去掉空白会让历史口令校验失败。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginPassword(String);
+
+impl LoginPassword {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for LoginPassword {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        let count = raw.chars().count();
+        if !(1..=1024).contains(&count) {
+            return Err(serde::de::Error::custom(
+                "password length must be between 1 and 1024 characters",
+            ));
+        }
+        Ok(Self(raw))
+    }
+}
+
 /// 入口将能力标签统一校验为合法小写 slug、升序去重，内部 SQL 直接使用 `@>` 包含算子比对。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
@@ -359,5 +382,30 @@ mod tests {
         let pwd: PasswordText = serde_json::from_str("\"secret_pass_123\"").unwrap();
         assert_eq!(pwd.as_str(), "secret_pass_123");
         assert!(serde_json::from_str::<PasswordText>("\"short\"").is_err());
+    }
+
+    #[test]
+    fn login_password_bounds_length_without_trimming() {
+        let shortest: LoginPassword = serde_json::from_str("\"a\"").unwrap();
+        assert_eq!(shortest.as_str(), "a");
+        let longest: LoginPassword = serde_json::from_str(&format!("\"{}\"", "密".repeat(1024)))
+            .expect("1024 chars is inside the bound");
+        assert_eq!(longest.as_str().chars().count(), 1024);
+
+        assert!(serde_json::from_str::<LoginPassword>("\"\"").is_err());
+        assert!(
+            serde_json::from_str::<LoginPassword>(&format!("\"{}\"", "x".repeat(1025))).is_err()
+        );
+
+        let padded: LoginPassword = serde_json::from_str("\" secret \"").unwrap();
+        assert_eq!(padded.as_str(), " secret ");
+
+        let err = serde_json::from_str::<LoginPassword>("\"\"")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("password length must be between 1 and 1024 characters"),
+            "got {err}"
+        );
     }
 }

@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use crate::auth::{generate_user_token, hash_password, verify_password, UserAuth, UserPrincipal};
-use crate::domain::types::{PasswordText, ShortName, Slug};
+use crate::auth::{
+    generate_user_token, hash_password_async, verify_password_async, UserAuth, UserPrincipal,
+};
+use crate::domain::types::{LoginPassword, PasswordText, ShortName, Slug};
 use crate::error::{AppError, AppJson};
 use crate::state::AppState;
 
@@ -21,7 +23,7 @@ pub struct RegisterUserRequest {
 #[derive(Deserialize)]
 pub struct LoginUserRequest {
     pub username: Slug,
-    pub password: String,
+    pub password: LoginPassword,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -58,7 +60,8 @@ pub async fn register_user(
     AppJson(req): AppJson<RegisterUserRequest>,
 ) -> Result<(StatusCode, Json<IssuedUserSessionResponse>), AppError> {
     let user_id = Uuid::new_v4();
-    let (salt, password_hash) = hash_password(req.password.as_str());
+    let (salt, password_hash) =
+        hash_password_async(&state, req.password.as_str().to_owned()).await?;
     let (token, token_hash) = generate_user_token();
     let expires_at = Utc::now() + state.session_ttl;
 
@@ -125,22 +128,22 @@ pub async fn login_user(
     )
     .bind(username)
     .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| {
-        state
-            .login_rate_limiter
-            .record_failure(username, state.login_rate_window);
-        AppError::Unauthorized("invalid username or password".into())
-    })?;
+    .await?;
 
-    if !verify_password(&req.password, &row.password_salt, &row.password_hash) {
+    let stored = row
+        .as_ref()
+        .map(|row| (row.password_salt.clone(), row.password_hash.clone()));
+    let verified = verify_password_async(&state, req.password.as_str().to_owned(), stored).await?;
+
+    // 校验通过说明用户行必然存在，两种失败共用同一分支、同一响应和同一计数。
+    let Some(row) = row.filter(|_| verified) else {
         state
             .login_rate_limiter
             .record_failure(username, state.login_rate_window);
         return Err(AppError::Unauthorized(
             "invalid username or password".into(),
         ));
-    }
+    };
     state.login_rate_limiter.clear(username);
 
     let (token, token_hash) = generate_user_token();
