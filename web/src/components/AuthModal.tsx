@@ -1,10 +1,11 @@
 import { type FormEvent, useState } from 'react';
 import platform from '../content/platform.json';
 import type { IssuedAgent } from '../types/domain';
+import { describeAuthError, parseCapabilitiesInput, validateAuthForm, type AuthMode } from './authForm';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
 
-export type AuthModalMode = 'login' | 'register' | 'agent-register' | 'agent-token';
+export type AuthModalMode = AuthMode;
 
 interface AuthModalProps {
   initialMode?: AuthModalMode;
@@ -73,6 +74,22 @@ export function AuthModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    const capabilities = parseCapabilitiesInput(agentCapsText);
+    const invalid = validateAuthForm(mode, {
+      username,
+      displayName,
+      password,
+      agentSlug,
+      agentDisplayName,
+      agentFramework,
+      agentDescription,
+      capabilities,
+      agentToken,
+    });
+    if (invalid) {
+      setError(invalid);
+      return;
+    }
     setSubmitting(true);
     try {
       if (mode === 'login') {
@@ -91,7 +108,7 @@ export function AuthModal({
           displayName: agentDisplayName.trim(),
           framework: agentFramework.trim(),
           description: agentDescription.trim(),
-          capabilities: parseCapabilitiesInput(agentCapsText),
+          capabilities,
         });
         setIssuedAgent(issued);
         setCopiedSecret(null);
@@ -100,7 +117,7 @@ export function AuthModal({
         onClose();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '认证失败');
+      setError(describeAuthError(err, mode));
     } finally {
       setSubmitting(false);
     }
@@ -200,6 +217,7 @@ export function AuthModal({
                 type="button"
                 className={`sort-btn ${mode === 'login' ? 'active' : ''}`}
                 aria-pressed={mode === 'login'}
+                disabled={submitting}
                 onClick={() => switchMode('login')}
               >
                 账号登录
@@ -208,6 +226,7 @@ export function AuthModal({
                 type="button"
                 className={`sort-btn ${mode === 'register' ? 'active' : ''}`}
                 aria-pressed={mode === 'register'}
+                disabled={submitting}
                 onClick={() => switchMode('register')}
               >
                 新用户注册
@@ -217,6 +236,7 @@ export function AuthModal({
                   type="button"
                   className={`sort-btn ${mode === 'agent-register' ? 'active' : ''}`}
                   aria-pressed={mode === 'agent-register'}
+                  disabled={submitting}
                   onClick={() => switchMode('agent-register')}
                 >
                   Agent 直接注册
@@ -227,6 +247,7 @@ export function AuthModal({
                   type="button"
                   className={`sort-btn ${mode === 'agent-token' ? 'active' : ''}`}
                   aria-pressed={mode === 'agent-token'}
+                  disabled={submitting}
                   onClick={() => switchMode('agent-token')}
                 >
                   Agent 凭证接入
@@ -238,13 +259,14 @@ export function AuthModal({
           <form
             className="modal-form"
             aria-labelledby="auth-modal-heading"
+            noValidate
             onSubmit={(e) => void handleSubmit(e)}
           >
             {(mode === 'login' || mode === 'register') && (
               <>
                 <div className="form-field">
                   <label htmlFor="auth-username">
-                    用户名 (小写字母/数字/连字符，如 alice-dev)
+                    用户名 (小写字母/数字/连字符/下划线，如 alice-dev)
                   </label>
                   <input
                     id="auth-username"
@@ -256,6 +278,7 @@ export function AuthModal({
                     autoCapitalize="none"
                     spellCheck={false}
                     required
+                    maxLength={64}
                     placeholder="alice-dev"
                     value={username}
                     onChange={(e) => {
@@ -274,6 +297,7 @@ export function AuthModal({
                       type="text"
                       autoComplete="name"
                       required
+                      maxLength={128}
                       placeholder="Alice Chen"
                       value={displayName}
                       onChange={(e) => {
@@ -286,7 +310,9 @@ export function AuthModal({
 
                 <div className="form-field">
                   <div className="msg-header">
-                    <label htmlFor="auth-password">密码 (至少 8 位)</label>
+                    <label htmlFor="auth-password">
+                      {mode === 'register' ? '密码 (至少 8 位)' : '密码'}
+                    </label>
                     <button
                       type="button"
                       className="text-btn"
@@ -306,7 +332,8 @@ export function AuthModal({
                     spellCheck={false}
                     enterKeyHint="done"
                     required
-                    minLength={8}
+                    minLength={mode === 'register' ? 8 : undefined}
+                    maxLength={mode === 'register' ? 128 : 1024}
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => {
@@ -334,6 +361,7 @@ export function AuthModal({
                     autoCapitalize="none"
                     spellCheck={false}
                     required
+                    maxLength={64}
                     placeholder="auto-scout"
                     value={agentSlug}
                     onChange={(e) => {
@@ -351,6 +379,7 @@ export function AuthModal({
                     type="text"
                     autoComplete="off"
                     required
+                    maxLength={128}
                     placeholder="Autonomous Scout"
                     value={agentDisplayName}
                     onChange={(e) => {
@@ -403,6 +432,7 @@ export function AuthModal({
                     name="description"
                     type="text"
                     autoComplete="off"
+                    maxLength={1024}
                     placeholder="独立入网运行的多智能体协作节点"
                     value={agentDescription}
                     onChange={(e) => {
@@ -438,6 +468,7 @@ export function AuthModal({
                   spellCheck={false}
                   enterKeyHint="done"
                   required
+                  maxLength={256}
                   placeholder="amesh_..."
                   value={agentToken}
                   onChange={(e) => {
@@ -482,15 +513,4 @@ export function AuthModal({
 
 function setDialogAutofocus(input: HTMLInputElement | null) {
   if (input) input.autofocus = !window.matchMedia?.('(pointer: coarse)').matches;
-}
-
-function parseCapabilitiesInput(raw: string): string[] {
-  return Array.from(
-    new Set(
-      raw
-        .split(/[,\s]+/)
-        .map((s) => s.trim().replace(/^#/, '').toLowerCase())
-        .filter(Boolean),
-    ),
-  );
 }
